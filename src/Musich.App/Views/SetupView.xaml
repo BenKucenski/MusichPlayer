@@ -1,0 +1,105 @@
+<UserControl x:Class="Musich.App.Views.SetupView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="760" Margin="32,28,32,40" HorizontalAlignment="Center">
+            <TextBlock x:Name="Heading" Text="Connect to Immich" FontSize="30" FontWeight="SemiBold" />
+            <TextBlock x:Name="Intro" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,6,0,22"
+                       Text="Musich plays the encrypted songs stored in your Immich Music album. Enter how to reach Immich and the age key that unlocks your music. Both stay on this PC, protected by your Windows account." />
+
+            <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" Padding="20">
+                <StackPanel>
+                    <TextBlock Text="Immich server" FontWeight="SemiBold" />
+                    <TextBox x:Name="Server" Margin="0,6,0,2" />
+                    <TextBlock Text="The address you open Immich at, such as https://photos.example.com. Prefer HTTPS so the key is protected in transit." Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,16" />
+
+                    <TextBlock Text="API key" FontWeight="SemiBold" />
+                    <PasswordBox x:Name="Key" Margin="0,6,0,2" />
+                    <TextBlock x:Name="KeyHelp" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,16"
+                               Text="Create it in Immich under Account Settings → API Keys. It needs user.read, album.read and asset.download." />
+
+                    <TextBlock Text="age identity" FontWeight="SemiBold" />
+                    <DockPanel Margin="0,6,0,2">
+                        <Button DockPanel.Dock="Right" Content="Browse…" Margin="8,0,0,0" VerticalAlignment="Top" Click="OnBrowseIdentity" />
+                        <TextBox x:Name="Identity" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" MaxHeight="120"
+                                 FontFamily="Consolas" VerticalScrollBarVisibility="Auto" />
+                    </DockPanel>
+                    <TextBlock x:Name="IdentityHelp" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,4"
+                               Text="Paste the AGE-SECRET-KEY-1… line, or browse to your identity.txt. This is the private key that matches the recipient the music was encrypted for." />
+
+                    <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
+                        <Button x:Name="TestButton" Content="Test connection" Click="OnTest" />
+                        <Button x:Name="SaveButton" Content="Save and sync library" Margin="10,0,0,0" Style="{StaticResource AccentButtonStyle}" Click="OnSave" />
+                        <Button x:Name="BackButton" Content="Back to library" Margin="10,0,0,0" Click="OnBack" Visibility="Collapsed" />
+                    </StackPanel>
+                    <ProgressBar x:Name="Progress" Height="4" Margin="0,14,0,0" Visibility="Collapsed" />
+                    <TextBlock x:Name="Status" Margin="0,12,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <StackPanel x:Name="More">
+                <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" Padding="20" Margin="0,16,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Library" FontSize="18" FontWeight="SemiBold" />
+                        <TextBlock Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,6,0,12"
+                                   Text="Folders are kept on this PC. Sync lists the Music album and files any new songs under Artist / Album. To bring over the folders you already organized in the web app, import its catalog.json (found in the web app's data folder under libraries)." />
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Sync library from Immich" Click="OnSync" />
+                            <Button Content="Import catalog.json…" Margin="10,0,0,0" Click="OnImportCatalog" />
+                        </StackPanel>
+                        <TextBlock x:Name="LibraryStatus" Margin="0,12,0,0" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" Padding="20" Margin="0,16,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Offline songs" FontSize="18" FontWeight="SemiBold" />
+                        <TextBlock Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,6,0,12"
+                                   Text="Saved songs play without a connection. They are stored on this PC still encrypted and unlocked only while playing." />
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Keep saved songs for" VerticalAlignment="Center" />
+                            <TextBox x:Name="KeepDays" Width="60" Margin="10,0,0,0" TextAlignment="Right" />
+                            <TextBlock Text="days" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        </StackPanel>
+                        <CheckBox x:Name="KeepPlayed" Content="Save every song I play" Margin="0,12,0,0" />
+                        <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                            <Button Content="Apply" Click="OnApplyPlayer" />
+                            <Button Content="Remove all saved songs" Margin="10,0,0,0" Click="OnClearOffline" />
+                        </StackPanel>
+                        <TextBlock x:Name="CacheStatus" Margin="0,12,0,0" Foreground="{StaticResource MutedBrush}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" Padding="20" Margin="0,16,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Stem splitting" FontSize="18" FontWeight="SemiBold" />
+                        <TextBlock Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,6,0,12"
+                                   Text="Splits a song into vocals, drums, bass and other instruments using a StemDeck server, so you can mix them in the equalizer and the visualizer can follow each one. Splitting sends the song's decrypted audio to that server. The stems are kept on this PC sealed with a key only your Windows account can read." />
+                        <CheckBox x:Name="StemsEnabled" Content="Enable stem splitting" />
+                        <TextBlock Text="StemDeck address" Margin="0,12,0,4" />
+                        <TextBox x:Name="StemUrl" />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <TextBlock Text="Keep unused stems for" VerticalAlignment="Center" />
+                            <TextBox x:Name="StemDays" Width="60" Margin="10,0,0,0" TextAlignment="Right" />
+                            <TextBlock Text="days" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                            <Button Content="Save stem options" Click="OnApplyStems" />
+                            <Button Content="Delete saved stems" Margin="10,0,0,0" Click="OnClearStems" />
+                        </StackPanel>
+                        <TextBlock x:Name="StemStatus" Margin="0,12,0,0" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" Padding="20" Margin="0,16,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Disconnect" FontSize="18" FontWeight="SemiBold" />
+                        <TextBlock Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,6,0,12"
+                                   Text="Forget the connection, the age key, the folder layout and every saved song from this PC. Nothing in Immich is touched." />
+                        <Button Content="Disconnect and clear this PC" Click="OnDisconnect" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

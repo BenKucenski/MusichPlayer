@@ -1,0 +1,28 @@
+<Application x:Class="Musich.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ThemeMode="Dark">
+    <Application.Resources>
+        <SolidColorBrush x:Key="BgBrush" Color="#13131b" />
+        <SolidColorBrush x:Key="PanelBrush" Color="#1e1c29" />
+        <SolidColorBrush x:Key="RaisedBrush" Color="#2a263b" />
+        <SolidColorBrush x:Key="LineBrush" Color="#353345" />
+        <SolidColorBrush x:Key="AccentBrush" Color="#c9bcff" />
+        <SolidColorBrush x:Key="MutedBrush" Color="#bbb6cb" />
+        <SolidColorBrush x:Key="SelectedBrush" Color="#403863" />
+        <SolidColorBrush x:Key="HoverBrush" Color="#242232" />
+        <SolidColorBrush x:Key="TextBrush" Color="#eae9f2" />
+        <SolidColorBrush x:Key="DropBrush" Color="#5b4f93" />
+
+        <Style x:Key="Quiet" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+        </Style>
+        <Style x:Key="IconToggle" TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="MinHeight" Value="30" />
+        </Style>
+    </Application.Resources>
+</Application>

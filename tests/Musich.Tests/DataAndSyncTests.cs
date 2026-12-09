@@ -1,0 +1,244 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Musich.Core.Data;
+using Musich.Core.Immich;
+using Musich.Core.Library;
+using Musich.Core.Playback;
+using Musich.Core.Sync;
+
+namespace Musich.Tests;
+
+public class DataAndSyncTests
+{
+    [Fact]
+    public void TreeAndTracksSurviveReopening()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"musich-{Guid.NewGuid():N}.db");
+        try
+        {
+            using (var db = new MusichDb(file))
+            {
+                db.UpsertTracks([LibraryTests.Rec("h1", "One", 4)]);
+                db.SaveTree(new VirtualLibrary(new Dictionary<string, string> { ["A/1.mp3"] = "h1" }, ["Empty"]));
+            }
+            using var again = new MusichDb(file);
+            Assert.Equal("One", again.LoadTracks()["h1"].Title);
+            var tree = again.LoadTree();
+            Assert.Equal("h1", tree.Paths["A/1.mp3"]);
+            Assert.Contains("Empty", tree.Explicit);
+        }
+        finally
+        {
+            foreach (var f in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(file) + "*")) File.Delete(f);
+        }
+    }
+
+    [Fact]
+    public void OfflineCacheStoresPurgesAndCounts()
+    {
+        using var db = new MusichDb(":memory:");
+        db.PutCached("h1", [1, 2, 3]);
+        db.PutCached("h2", [4]);
+        Assert.Equal((2, 4L), db.CacheSize());
+        Assert.Equal([1, 2, 3], db.GetCached("h1"));
+        Assert.Equal(["h1", "h2"], db.CachedHashes().Order().ToArray());
+        Assert.Equal(0, db.PurgeCachedOlderThan(30));
+        Assert.Equal(2, db.PurgeCachedOlderThan(-1));
+        Assert.Empty(db.CachedHashes());
+    }
+
+    [Fact]
+    public void ASavedVisualizationIsNotReplacedByANote()
+    {
+        using var db = new MusichDb(":memory:");
+        db.SetVisual(["h"], "tunnel", saved: true);
+        db.SetVisual(["h"], "bars", saved: false);
+        Assert.Equal(("tunnel", true), db.LoadVisuals()["h"]);
+        db.SetVisual(["n"], "bars", saved: false);
+        db.SetVisual(["n"], "scope", saved: false);
+        Assert.Equal(("scope", false), db.LoadVisuals()["n"]);
+        db.SetVisual(["h"], "", saved: false);
+        Assert.False(db.LoadVisuals().ContainsKey("h"));
+    }
+
+    [Fact]
+    public void SettingsKeepSecretsProtected()
+    {
+        using var db = new MusichDb(":memory:");
+        var settings = new AppSettings(db) { Server = "https://x", ApiKey = "key-123", Identity = "AGE-SECRET-KEY-1ABC" };
+        Assert.DoesNotContain("key-123", db.Get("secret.apikey"));
+        Assert.Equal("key-123", settings.ApiKey);
+        Assert.True(settings.IsConfigured);
+        Assert.Equal(30, settings.KeepDays);
+        Assert.True(settings.Loop);
+        Assert.False(settings.Shuffle);
+    }
+
+    [Fact]
+    public void ImportsTheWebAppsCatalog()
+    {
+        using var db = new MusichDb(":memory:");
+        var json = JsonSerializer.Serialize(new
+        {
+            version = 1,
+            server = "https://photos.example.com",
+            tracks = new Dictionary<string, object>
+            {
+                ["h1"] = new { assetId = "11111111-1111-1111-1111-111111111111", metadata = new { title = "T", artist = "A", album = "Al", durationMs = 61000, tags = new { track = "2/9" } } },
+            },
+            paths = new Dictionary<string, string> { ["Rock/T.mp3"] = "h1", ["Copy/T.mp3"] = "h1", ["Gone/x.mp3"] = "unknown" },
+            folders = new[] { "Empty" },
+        });
+        var result = CatalogImport.Import(db, json);
+        Assert.Equal(new CatalogImport.Result(1, 2, 1), result);
+        Assert.Equal(2, db.LoadTree().Paths.Count);
+        Assert.Equal(2, db.LoadTracks()["h1"].Number);
+        Assert.Throws<LibraryException>(() => CatalogImport.Import(db, "{}"));
+    }
+
+    [Fact]
+    public void DefaultPathsAreSafeAndUnique()
+    {
+        var track = LibraryTests.Rec("abcdef0123", "What?/Is*This", 7) with { Artist = "AC/DC", Album = "" };
+        var taken = new Dictionary<string, string>();
+        var first = LibrarySync.DefaultPath(track, taken);
+        Assert.Equal("AC_DC/Unknown album/07 What__Is_This.mp3", first);
+        taken[first] = "x";
+        Assert.Equal("AC_DC/Unknown album/07 What__Is_This (2).mp3", LibrarySync.DefaultPath(track, taken));
+    }
+
+    // ---- a fake Immich ----------------------------------------------------------------------
+
+    private const string Me = "00000000-0000-0000-0000-00000000000a";
+    private const string Album = "00000000-0000-0000-0000-0000000000a1";
+
+    private sealed class FakeImmich(Dictionary<string, byte[]> originals, string albumName = "Music") : HttpMessageHandler
+    {
+        public List<string> Requests { get; } = [];
+        public string? Key { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Key = request.Headers.GetValues("x-api-key").Single();
+            var path = request.RequestUri!.AbsolutePath;
+            Requests.Add(path);
+            HttpResponseMessage Json(object body) => new(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
+            };
+            if (Key != "good-key") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+            if (path == "/api/users/me") return Task.FromResult(Json(new { id = Me, name = "Ben" }));
+            if (path == "/api/albums")
+            {
+                return Task.FromResult(Json(new object[]
+                {
+                    new { id = "00000000-0000-0000-0000-0000000000b2", albumName = "Holiday", ownerId = Me },
+                    new { id = Album, albumName, ownerId = Me },
+                    new { id = "00000000-0000-0000-0000-0000000000b3", albumName = "Music", ownerId = "someone-else" },
+                }));
+            }
+            if (path == "/api/albums/" + Album)
+            {
+                return Task.FromResult(Json(new
+                {
+                    id = Album,
+                    assets = originals.Keys.Select((h, i) => new { id = AssetId(i), originalFileName = h + ".png" })
+                        .Append(new { id = AssetId(99), originalFileName = "IMG_0001.jpg" }).ToArray(),
+                }));
+            }
+            const string prefix = "/api/assets/";
+            if (path.StartsWith(prefix) && path.EndsWith("/original"))
+            {
+                var id = path[prefix.Length..^"/original".Length];
+                var hash = originals.Keys.Where((_, i) => AssetId(i) == id).FirstOrDefault();
+                if (hash is not null)
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(originals[hash]) });
+                }
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+
+    private static string AssetId(int i) => $"00000000-0000-0000-0000-{i:D12}";
+
+    [Fact]
+    public async Task ConnectionTestAndBadKey()
+    {
+        using var good = new ImmichClient("https://photos.example.com/api/", "good-key", new FakeImmich([]));
+        Assert.Equal("https://photos.example.com", good.Server);
+        Assert.Equal("Ben", (await good.GetMeAsync()).Name);
+
+        using var bad = new ImmichClient("https://photos.example.com", "nope", new FakeImmich([]));
+        var error = await Assert.ThrowsAsync<ImmichException>(() => bad.GetMeAsync());
+        Assert.Contains("API key", error.Message);
+        Assert.Throws<ImmichException>(() => ImmichClient.NormalizeServer("not a url"));
+    }
+
+    [Fact]
+    public async Task SyncFilesNewSongsAndPlaysThemBackDecrypted()
+    {
+        var binary = TestPackages.AgeBinary();
+        var identity = TestPackages.NewIdentity(out var secret);
+        byte[] mp3 = Encoding.ASCII.GetBytes("pretend this is an mp3 " + new string('x', 150_000));
+        var hash = TestPackages.Sha256(mp3);
+        var payload = binary is null ? null : TestPackages.AgeEncrypt(binary, identity.Recipient, mp3);
+        if (payload is null) return;   // needs the reference age to make a payload
+
+        var originals = new Dictionary<string, byte[]> { [hash] = TestPackages.Package(hash, payload, "Intro", "The Band", "First/Album", "1/10") };
+        var handler = new FakeImmich(originals);
+        using var db = new MusichDb(":memory:");
+        var settings = new AppSettings(db) { Server = "https://photos.example.com", ApiKey = "good-key", Identity = secret };
+        using var client = new ImmichClient(settings.Server, settings.ApiKey, handler);
+
+        var result = await LibrarySync.RunAsync(client, db);
+        Assert.Equal(new SyncResult(1, 1, 0), result);
+        Assert.Equal("The Band/First_Album/01 Intro.mp3", db.LoadTree().Paths.Single().Key);
+
+        // Syncing again finds nothing new and does not fetch the song again.
+        var downloads = handler.Requests.Count(r => r.EndsWith("/original"));
+        Assert.Equal(new SyncResult(1, 0, 0), await LibrarySync.RunAsync(client, db));
+        Assert.Equal(downloads, handler.Requests.Count(r => r.EndsWith("/original")));
+
+        var track = db.LoadTracks()[hash];
+        var audio = new TrackAudio(db, settings, () => new ImmichClient(settings.Server, settings.ApiKey, handler));
+        Assert.Equal(mp3, await audio.GetMp3Async(track));
+        Assert.False(audio.IsSaved(hash));
+
+        Assert.True(await audio.SaveOfflineAsync(track));
+        Assert.True(audio.IsSaved(hash));
+        Assert.NotEqual(mp3, db.GetCached(hash));    // the cache holds ciphertext, never the plain MP3
+
+        // Offline: nothing can be fetched any more, yet the saved song still plays.
+        var offline = new TrackAudio(db, settings, () => throw new InvalidOperationException("no network"));
+        Assert.Equal(mp3, await offline.GetMp3Async(track));
+    }
+
+    [Fact]
+    public async Task ASongWithTheWrongIdentityIsRefused()
+    {
+        var binary = TestPackages.AgeBinary();
+        if (binary is null) return;
+        var mine = TestPackages.NewIdentity(out _);
+        TestPackages.NewIdentity(out var otherSecret);
+        byte[] mp3 = [1, 2, 3, 4];
+        var hash = TestPackages.Sha256(mp3);
+        var handler = new FakeImmich(new() { [hash] = TestPackages.Package(hash, TestPackages.AgeEncrypt(binary, mine.Recipient, mp3)) });
+        using var db = new MusichDb(":memory:");
+        var settings = new AppSettings(db) { Server = "https://x.example.com", ApiKey = "good-key", Identity = otherSecret };
+        using var client = new ImmichClient(settings.Server, settings.ApiKey, handler);
+        await LibrarySync.RunAsync(client, db);
+        var audio = new TrackAudio(db, settings, () => new ImmichClient(settings.Server, settings.ApiKey, handler));
+        await Assert.ThrowsAnyAsync<Exception>(() => audio.GetMp3Async(db.LoadTracks()[hash]));
+    }
+
+    [Fact]
+    public async Task SyncExplainsAMissingAlbum()
+    {
+        using var db = new MusichDb(":memory:");
+        using var client = new ImmichClient("https://x.example.com", "good-key", new FakeImmich([], albumName: "Photos"));
+        var error = await Assert.ThrowsAsync<ImmichException>(() => LibrarySync.RunAsync(client, db));
+        Assert.Contains("Music", error.Message);
+    }
+}

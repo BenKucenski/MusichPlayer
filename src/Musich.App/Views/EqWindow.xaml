@@ -1,0 +1,23 @@
+<Window x:Class="Musich.App.Views.EqWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Equalizer and stems" Width="720" SizeToContent="Height" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Background="{StaticResource PanelBrush}" ResizeMode="CanMinimize">
+    <StackPanel Margin="18">
+        <StackPanel Orientation="Horizontal">
+            <CheckBox x:Name="On" Content="Equalizer" Checked="OnChanged" Unchecked="OnChanged" VerticalAlignment="Center" />
+            <ComboBox x:Name="Presets" Width="200" Margin="18,0,0,0" SelectionChanged="OnPreset" />
+            <Button Content="Save…" Margin="8,0,0,0" Click="OnSave" />
+            <Button x:Name="Delete" Content="Delete" Margin="8,0,0,0" Click="OnDelete" IsEnabled="False" />
+        </StackPanel>
+        <UniformGrid x:Name="Sliders" Rows="1" Height="230" Margin="0,16,0,0" />
+        <TextBlock Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0" TextWrapping="Wrap"
+                   Text="Pre is the overall gain; the bands run from 60 Hz (low shelf) to 16 kHz (high shelf). Settings are remembered." />
+        <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,14,0,0" Padding="0,12,0,0">
+            <StackPanel>
+                <TextBlock Text="Stems" FontSize="16" FontWeight="SemiBold" />
+                <StackPanel x:Name="StemBox" Margin="0,8,0,0" />
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</Window>
