@@ -58,6 +58,12 @@ Without it, synced songs are filed under `Artist / Album`. To carry your existin
 * Car mode, and SSH-key age identities (only native `AGE-SECRET-KEY-1…` identities are supported).
 * Importing or encrypting new music; use the web app's importer, then Sync.
 
+## Install from source
+
+Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), then double-click `install.bat`. It builds the app,
+installs it to `%LOCALAPPDATA%ProgramsMusichPlayer`, adds a Start menu shortcut and offers to start it. Run it again to
+update. `uninstall.bat` removes the app and the shortcut but keeps your library and settings.
+
 ## Develop
 
 ```powershell
