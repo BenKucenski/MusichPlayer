@@ -9,6 +9,9 @@ public sealed class AppSettings(MusichDb db)
     public string ApiKey { get => Secrets.Unprotect(db.Get("secret.apikey")) ?? ""; set => db.Set("secret.apikey", Secrets.Protect(value)); }
     public string Identity { get => Secrets.Unprotect(db.Get("secret.identity")) ?? ""; set => db.Set("secret.identity", Secrets.Protect(value)); }
 
+    /// <summary>The Immich album the music is kept in.</summary>
+    public string AlbumName { get => string.IsNullOrWhiteSpace(db.Get("album")) ? "Music" : db.Get("album")!; set => db.Set("album", string.IsNullOrWhiteSpace(value) ? null : value.Trim()); }
+
     public bool IsConfigured => Server.Length > 0 && ApiKey.Length > 0 && Identity.Length > 0;
 
     /// <summary>Days a saved song is kept offline.</summary>

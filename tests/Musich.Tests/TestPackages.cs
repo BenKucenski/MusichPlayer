@@ -15,6 +15,12 @@ internal static class TestPackages
         return AgeIdentity.FromSecretKey(secret);
     }
 
+    public static AgeIdentity NewPqIdentity(out string secret)
+    {
+        secret = Bech32.Encode("age-secret-key-pq-", RandomNumberGenerator.GetBytes(32)).ToUpperInvariant();
+        return AgeIdentity.FromSecretKey(secret);
+    }
+
     public static string? AgeBinary()
     {
         foreach (var path in new[]

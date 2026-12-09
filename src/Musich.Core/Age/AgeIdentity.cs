@@ -16,8 +16,9 @@ public sealed class AgeIdentity
     private const int ChunkSize = 64 * 1024;
     private const int TagSize = 16;
 
-    private readonly byte[] _secret;
+    private readonly byte[]? _secret;
     private readonly byte[] _public = new byte[32];
+    private readonly XWingHpke? _hybrid;
 
     private AgeIdentity(byte[] secret)
     {
@@ -25,16 +26,30 @@ public sealed class AgeIdentity
         X25519.ScalarMultBase(_secret, 0, _public, 0);
     }
 
-    public string Recipient => Bech32.Encode("age", _public);
+    private AgeIdentity(XWingHpke hybrid) => _hybrid = hybrid;
+
+    /// <summary>True for the post-quantum (AGE-SECRET-KEY-PQ-1…) kind.</summary>
+    public bool IsPostQuantum => _hybrid is not null;
+
+    public string Recipient => _hybrid is null ? Bech32.Encode("age", _public) : Bech32.Encode("age1pq", _hybrid.PublicKey);
 
     public static AgeIdentity FromSecretKey(string key)
     {
-        var (hrp, data) = Bech32.Decode(key.Trim());
-        if (hrp != "age-secret-key-" || data.Length != 32)
+        (string Hrp, byte[] Data) decoded;
+        try
+        {
+            decoded = Bech32.Decode(key.Trim());
+        }
+        catch (FormatException)
         {
             throw new AgeException("That is not an age secret key.");
         }
-        return new AgeIdentity(data);
+        var (hrp, data) = decoded;
+        if (data.Length != 32 || hrp is not ("age-secret-key-" or "age-secret-key-pq-"))
+        {
+            throw new AgeException("That is not an age secret key.");
+        }
+        return hrp == "age-secret-key-pq-" ? new AgeIdentity(new XWingHpke(data)) : new AgeIdentity(data);
     }
 
     /// <summary>Reads the identities out of an identity file or a pasted secret key.</summary>
@@ -45,10 +60,11 @@ public sealed class AgeIdentity
         {
             var line = raw.Trim();
             if (line.Length == 0 || line.StartsWith('#')) continue;
-            if (!line.StartsWith("AGE-SECRET-KEY-1", StringComparison.OrdinalIgnoreCase))
+            if (!line.StartsWith("AGE-SECRET-KEY-1", StringComparison.OrdinalIgnoreCase)
+                && !line.StartsWith("AGE-SECRET-KEY-PQ-1", StringComparison.OrdinalIgnoreCase))
             {
                 throw new AgeException(
-                    "Only age X25519 identities (AGE-SECRET-KEY-1…) are supported by the Windows app.");
+                    "Only age identities that start with AGE-SECRET-KEY-1 or AGE-SECRET-KEY-PQ-1 are supported by the Windows app (not SSH or plugin keys).");
             }
             found.Add(FromSecretKey(line));
         }
@@ -82,7 +98,22 @@ public sealed class AgeIdentity
     {
         foreach (var stanza in header.Stanzas)
         {
-            if (stanza.Type != "X25519" || stanza.Args.Length != 1 || stanza.Body.Length != 32) continue;
+            if (_hybrid is not null)
+            {
+                if (stanza.Type != XWingHpke.StanzaType || stanza.Args.Length != 1) continue;
+                byte[] enc;
+                try
+                {
+                    enc = DecodeBase64(stanza.Args[0]);
+                }
+                catch (FormatException)
+                {
+                    continue;
+                }
+                if (_hybrid.Open(enc, stanza.Body) is { } opened) return opened;
+                continue;
+            }
+            if (_secret is null || stanza.Type != "X25519" || stanza.Args.Length != 1 || stanza.Body.Length != 32) continue;
             var share = DecodeBase64(stanza.Args[0]);
             if (share.Length != 32) continue;
 

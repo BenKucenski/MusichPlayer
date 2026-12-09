@@ -29,16 +29,17 @@ public partial class SetupView : UserControl
     {
         var settings = App.Settings;
         Server.Text = settings.Server;
+        AlbumName.Text = settings.AlbumName;
         _hasKey = settings.ApiKey.Length > 0;
         _hasIdentity = settings.Identity.Length > 0;
         Key.Password = "";
         Identity.Text = "";
         KeyHelp.Text = _hasKey
             ? "A key is saved. Leave this empty to keep it, or enter a new one to replace it."
-            : "Create it in Immich under Account Settings → API Keys. It needs user.read, album.read and asset.download.";
+            : "Create it in Immich under Account Settings → API Keys. It needs user.read, album.read, asset.read and asset.download.";
         IdentityHelp.Text = _hasIdentity
             ? $"An identity is saved ({RecipientOf(settings.Identity)}). Leave this empty to keep it, or paste a new one to replace it."
-            : "Paste the AGE-SECRET-KEY-1… line, or browse to your identity.txt. This is the private key that matches the recipient the music was encrypted for.";
+            : "Paste the AGE-SECRET-KEY-1… (or post-quantum AGE-SECRET-KEY-PQ-1…) line, or browse to your identity.txt. This is the private key that matches the recipient the music was encrypted for.";
         KeepDays.Text = settings.KeepDays.ToString();
         KeepPlayed.IsChecked = settings.KeepPlayed;
         StemsEnabled.IsChecked = settings.StemsEnabled;
@@ -141,8 +142,8 @@ public partial class SetupView : UserControl
     {
         using var client = new ImmichClient(entered.Server, entered.Key);
         var (owner, name) = await client.GetMeAsync();
-        var album = await client.FindMusicAlbumAsync(owner)
-            ?? throw new ImmichException("Connected as " + name + ", but there is no album called Music.");
+        var album = await client.FindAlbumAsync(owner, AlbumName.Text.Trim().Length > 0 ? AlbumName.Text.Trim() : "Music")
+            ?? throw new ImmichException("Connected as " + name + ", but there is no album of yours called " + (AlbumName.Text.Trim().Length > 0 ? AlbumName.Text.Trim() : "Music") + ".");
         var assets = await client.GetAlbumAssetsAsync(album);
         return (name, assets.Count(a => a.FileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase)));
     }
@@ -155,7 +156,7 @@ public partial class SetupView : UserControl
         try
         {
             var (name, songs) = (await TestAsync(entered))!.Value;
-            Say($"Connected as {name}. The Music album holds {songs} songs. The age key is valid.");
+            Say($"Connected as {name}. The album holds {songs} songs. The age key is valid.");
         }
         catch (Exception ex) when (ex is ImmichException or HttpRequestException)
         {
@@ -186,6 +187,7 @@ public partial class SetupView : UserControl
         var settings = App.Settings;
         var changedServer = settings.Server.Length > 0 && settings.Server != entered.Server;
         settings.Server = entered.Server;
+        settings.AlbumName = AlbumName.Text;
         settings.ApiKey = entered.Key;
         settings.Identity = entered.Identity;
         Key.Password = "";
@@ -220,7 +222,7 @@ public partial class SetupView : UserControl
         try
         {
             using var client = new ImmichClient(settings.Server, settings.ApiKey);
-            var result = await LibrarySync.RunAsync(client, App.Db, progress);
+            var result = await LibrarySync.RunAsync(client, App.Db, progress, settings.AlbumName);
             App.Player.ReloadLibrary();
             var text = $"Synced: {result.Songs} songs, {result.NewSongs} new.";
             if (result.Unreadable > 0) text += $" {result.Unreadable} could not be read and were skipped.";

@@ -49,14 +49,14 @@ public sealed partial class ImmichClient : IDisposable
         return (id!, string.IsNullOrEmpty(name) ? id! : name);
     }
 
-    /// <summary>The single owned album called "Music", if there is one.</summary>
-    public async Task<string?> FindMusicAlbumAsync(string ownerId, CancellationToken ct = default)
+    /// <summary>The single owned album with this name, if there is one.</summary>
+    public async Task<string?> FindAlbumAsync(string ownerId, string albumName = "Music", CancellationToken ct = default)
     {
         using var doc = await GetJsonAsync("/albums", ct);
         var matches = new List<string>();
         foreach (var album in doc.RootElement.EnumerateArray())
         {
-            if (Str(album, "albumName") != "Music") continue;
+            if (Str(album, "albumName") != albumName) continue;
             var owner = Str(album, "ownerId");
             if (owner is null && album.TryGetProperty("albumUsers", out var users) && users.GetArrayLength() > 0)
             {
@@ -69,25 +69,47 @@ public sealed partial class ImmichClient : IDisposable
         {
             0 => null,
             1 => matches[0],
-            _ => throw new ImmichException("More than one owned Immich album is named Music. Keep one."),
+            _ => throw new ImmichException($"More than one owned Immich album is named {albumName}. Keep one, or choose another album in Settings."),
         };
     }
 
+    /// <summary>
+    /// The album's assets. Newer Immich servers leave them out of the album's own response (it only carries a count),
+    /// so they are then listed with a metadata search by album, a page at a time.
+    /// </summary>
     public async Task<IReadOnlyList<ImmichAsset>> GetAlbumAssetsAsync(string albumId, CancellationToken ct = default)
     {
-        using var doc = await GetJsonAsync("/albums/" + albumId, ct);
+        if (!IsId(albumId)) throw new ImmichException("Immich did not return a valid album ID.");
         var list = new List<ImmichAsset>();
-        if (doc.RootElement.TryGetProperty("assets", out var assets))
+        using (var doc = await GetJsonAsync("/albums/" + albumId, ct))
         {
-            foreach (var asset in assets.EnumerateArray())
+            if (doc.RootElement.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
             {
-                if (Str(asset, "id") is { } id && Str(asset, "originalFileName") is { } name)
-                {
-                    list.Add(new ImmichAsset(id, name));
-                }
+                AddAssets(assets, list);
             }
         }
+        if (list.Count > 0) return list;
+
+        for (var page = 1; page <= 2000; page++)
+        {
+            var body = JsonSerializer.Serialize(new { albumIds = new[] { albumId }, size = 1000, page });
+            using var doc = await GetJsonAsync("/search/metadata", ct, body);
+            if (!doc.RootElement.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Object) break;
+            if (assets.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array) AddAssets(items, list);
+            if (string.IsNullOrEmpty(Str(assets, "nextPage"))) break;
+        }
         return list;
+    }
+
+    private static void AddAssets(JsonElement assets, List<ImmichAsset> list)
+    {
+        foreach (var asset in assets.EnumerateArray())
+        {
+            if (Str(asset, "id") is { } id && Str(asset, "originalFileName") is { } name)
+            {
+                list.Add(new ImmichAsset(id, name));
+            }
+        }
     }
 
     /// <summary>Streams the original PNG. The caller disposes the stream.</summary>
@@ -98,9 +120,9 @@ public sealed partial class ImmichClient : IDisposable
         return new ResponseStream(response, await response.Content.ReadAsStreamAsync(ct));
     }
 
-    private async Task<JsonDocument> GetJsonAsync(string path, CancellationToken ct)
+    private async Task<JsonDocument> GetJsonAsync(string path, CancellationToken ct, string? postBody = null)
     {
-        using var response = await SendAsync(path, ct);
+        using var response = await SendAsync(path, ct, postBody: postBody);
         await using var body = await response.Content.ReadAsStreamAsync(ct);
         try
         {
@@ -112,14 +134,15 @@ public sealed partial class ImmichClient : IDisposable
         }
     }
 
-    private async Task<HttpResponseMessage> SendAsync(string path, CancellationToken ct, bool retryNotFound = false)
+    private async Task<HttpResponseMessage> SendAsync(string path, CancellationToken ct, bool retryNotFound = false, string? postBody = null)
     {
         for (var attempt = 0; ; attempt++)
         {
             HttpResponseMessage? response = null;
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, Server + "/api" + path);
+                using var request = new HttpRequestMessage(postBody is null ? HttpMethod.Get : HttpMethod.Post, Server + "/api" + path);
+                if (postBody is not null) request.Content = new StringContent(postBody, System.Text.Encoding.UTF8, "application/json");
                 response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
                 if (response.IsSuccessStatusCode) return response;
 
@@ -130,10 +153,12 @@ public sealed partial class ImmichClient : IDisposable
                     || (retryNotFound && status == HttpStatusCode.NotFound);
                 if (!temporary || attempt >= 3)
                 {
-                    var hint = status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-                        ? " Check the API key permissions."
-                        : "";
-                    throw new ImmichException($"Immich GET {path} failed (HTTP {(int)status}).{hint}");
+                    var hint = status == HttpStatusCode.Unauthorized
+                        ? " Immich did not accept the API key: check it was copied in full, has not been deleted, and was made on this same Immich server."
+                        : status == HttpStatusCode.Forbidden
+                            ? " The key is valid but lacks permission. It needs user.read, album.read, asset.read and asset.download."
+                            : "";
+                    throw new ImmichException($"Immich {(postBody is null ? "GET" : "POST")} {path} failed (HTTP {(int)status}).{hint}");
                 }
             }
             catch (HttpRequestException e)

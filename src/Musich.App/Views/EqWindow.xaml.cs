@@ -144,7 +144,7 @@ public partial class EqWindow : Window
 
     private void OnPlayerChanged() => RenderStems(false);
 
-    private static string Title(string name) => name.Length == 0 ? name : char.ToUpperInvariant(name[0]) + name[1..];
+    private static string Capitalize(string name) => name.Length == 0 ? name : char.ToUpperInvariant(name[0]) + name[1..];
 
     /// <summary>Shows where the song's splitting is, and the stem sliders once it is done. Skips redrawing when nothing changed, so a slider being dragged is left alone.</summary>
     private void RenderStems(bool force)
@@ -216,7 +216,7 @@ public partial class EqWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(50) });
-        var label = new TextBlock { Text = Title(stem), VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock { Text = Capitalize(stem), VerticalAlignment = VerticalAlignment.Center };
         var value = new TextBlock { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         var slider = new Slider { Minimum = 0, Maximum = 1.5, SmallChange = .05, LargeChange = .25, TickFrequency = .05, IsSnapToTickEnabled = true, Value = mixer.LevelOf(stem), VerticalAlignment = VerticalAlignment.Center };
         value.Text = $"{slider.Value:P0}";

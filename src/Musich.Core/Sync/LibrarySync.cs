@@ -18,14 +18,23 @@ public static partial class LibrarySync
     [GeneratedRegex("^([0-9a-f]{64})\\.png$", RegexOptions.IgnoreCase)]
     private static partial Regex HashName();
 
-    public static async Task<SyncResult> RunAsync(ImmichClient immich, MusichDb db, IProgress<SyncProgress>? progress = null,
+    public static async Task<SyncResult> RunAsync(ImmichClient immich, MusichDb db, IProgress<SyncProgress>? progress = null, string albumName = "Music",
         CancellationToken ct = default)
     {
         progress?.Report(new SyncProgress("Connecting to Immich…", 0, 0));
         var (owner, _) = await immich.GetMeAsync(ct);
-        var album = await immich.FindMusicAlbumAsync(owner, ct)
-            ?? throw new ImmichException("There is no Immich album called Music. Import your music first.");
+        var album = await immich.FindAlbumAsync(owner, albumName, ct)
+            ?? throw new ImmichException($"There is no Immich album called {albumName} that you own. Import your music first, or choose the right album in Settings.");
         var assets = await immich.GetAlbumAssetsAsync(album, ct);
+        if (assets.Count == 0)
+        {
+            throw new ImmichException($"The album {albumName} is empty, or Immich would not list its photos. The API key needs the asset.read permission as well as album.read.");
+        }
+
+        if (!assets.Any(a => HashName().IsMatch(a.FileName)))
+        {
+            throw new ImmichException($"The album {albumName} holds {assets.Count} items, but none are Musich songs (files named <sha256>.png). Is this the right album?");
+        }
 
         var known = db.LoadTracks();
         var wanted = new List<(string Hash, ImmichAsset Asset)>();

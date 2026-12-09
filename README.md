@@ -15,8 +15,8 @@ On first start the **Connect to Immich** page asks for:
 | Field | What it is |
 | --- | --- |
 | Immich server | The address you open Immich at, e.g. `https://photos.example.com` |
-| API key | Immich → Account Settings → API Keys. Needs `user.read`, `album.read`, `asset.download` |
-| age identity | Your `AGE-SECRET-KEY-1…` line (or browse to `identity.txt`) matching the recipient the music was encrypted for |
+| API key | Immich → Account Settings → API Keys. Needs `user.read`, `album.read`, `asset.read`, `asset.download`. Set the album name too (default `Music`); it must be an album you own |
+| age identity | Your `AGE-SECRET-KEY-1…` or post-quantum `AGE-SECRET-KEY-PQ-1…` line (or browse to `identity.txt`; the web app's `data/identity.txt` works as it is) matching the recipient the music was encrypted for |
 
 **Test connection** checks the server, the Music album and the key; **Save and sync library** stores them and reads the album.
 The API key and identity are encrypted with Windows DPAPI (current user) before they are saved.
@@ -55,7 +55,7 @@ Without it, synced songs are filed under `Artist / Album`. To carry your existin
 
 ## Not in this version
 
-* Car mode, and SSH-key age identities (only native `AGE-SECRET-KEY-1…` identities are supported).
+* Car mode, and SSH-key and plugin age identities (only `AGE-SECRET-KEY-1…` and `AGE-SECRET-KEY-PQ-1…` are supported).
 * Importing or encrypting new music; use the web app's importer, then Sync.
 
 ## Install from source
@@ -70,6 +70,6 @@ update. `uninstall.bat` removes the app and the shortcut but keeps your library 
 dotnet test
 ```
 
-* `src/Musich.Core`: age (X25519) decryption, PMI/PNG reader, Immich client, SQLite store, folder rules, play queue, sync.
+* `src/Musich.Core`: age decryption (X25519 and post-quantum ML-KEM-768 hybrid), PMI/PNG reader, Immich client, SQLite store, folder rules, play queue, sync.
 * `src/Musich.App`: WPF UI, NAudio playback + equalizer, SkiaSharp visualizer.
 * `tests/Musich.Tests`: includes decrypting data made by the real `age` binary and a fake-Immich sync → offline playback test.

@@ -13,10 +13,14 @@
                     <TextBox x:Name="Server" Margin="0,6,0,2" />
                     <TextBlock Text="The address you open Immich at, such as https://photos.example.com. Prefer HTTPS so the key is protected in transit." Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,16" />
 
+                    <TextBlock Text="Music album" FontWeight="SemiBold" />
+                    <TextBox x:Name="AlbumName" Margin="0,6,0,2" />
+                    <TextBlock Text="The name of the Immich album that holds your encrypted music. It must be an album you own." Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,16" />
+
                     <TextBlock Text="API key" FontWeight="SemiBold" />
                     <PasswordBox x:Name="Key" Margin="0,6,0,2" />
                     <TextBlock x:Name="KeyHelp" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,16"
-                               Text="Create it in Immich under Account Settings → API Keys. It needs user.read, album.read and asset.download." />
+                               Text="Create it in Immich under Account Settings → API Keys. It needs user.read, album.read, asset.read and asset.download." />
 
                     <TextBlock Text="age identity" FontWeight="SemiBold" />
                     <DockPanel Margin="0,6,0,2">
@@ -25,7 +29,7 @@
                                  FontFamily="Consolas" VerticalScrollBarVisibility="Auto" />
                     </DockPanel>
                     <TextBlock x:Name="IdentityHelp" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,4"
-                               Text="Paste the AGE-SECRET-KEY-1… line, or browse to your identity.txt. This is the private key that matches the recipient the music was encrypted for." />
+                               Text="Paste the AGE-SECRET-KEY-1… (or post-quantum AGE-SECRET-KEY-PQ-1…) line, or browse to your identity.txt. This is the private key that matches the recipient the music was encrypted for." />
 
                     <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
                         <Button x:Name="TestButton" Content="Test connection" Click="OnTest" />

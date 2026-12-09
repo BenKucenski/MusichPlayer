@@ -113,7 +113,7 @@ public class DataAndSyncTests
     private const string Me = "00000000-0000-0000-0000-00000000000a";
     private const string Album = "00000000-0000-0000-0000-0000000000a1";
 
-    private sealed class FakeImmich(Dictionary<string, byte[]> originals, string albumName = "Music") : HttpMessageHandler
+    private sealed class FakeImmich(Dictionary<string, byte[]> originals, string albumName = "Music", bool modern = false, int pageSize = 1000) : HttpMessageHandler
     {
         public List<string> Requests { get; } = [];
         public string? Key { get; private set; }
@@ -137,6 +137,21 @@ public class DataAndSyncTests
                     new { id = Album, albumName, ownerId = Me },
                     new { id = "00000000-0000-0000-0000-0000000000b3", albumName = "Music", ownerId = "someone-else" },
                 }));
+            }
+            if (modern && path == "/api/search/metadata")
+            {
+                using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync(ct).Result);
+                var page = body.RootElement.GetProperty("page").GetInt32();
+                Assert.Equal(Album, body.RootElement.GetProperty("albumIds")[0].GetString());
+                var all = originals.Keys.Select((h, i) => new { id = AssetId(i), originalFileName = h + ".png" })
+                    .Append(new { id = AssetId(99), originalFileName = "IMG_0001.jpg" }).ToArray();
+                var items = all.Skip((page - 1) * pageSize).Take(pageSize).ToArray();
+                var more = page * pageSize < all.Length;
+                return Task.FromResult(Json(new { assets = new { items, total = items.Length, count = items.Length, nextPage = more ? (page + 1).ToString() : null } }));
+            }
+            if (modern && path == "/api/albums/" + Album)
+            {
+                return Task.FromResult(Json(new { id = Album, albumName, assetCount = originals.Count + 1 }));   // no asset list, as newer Immich
             }
             if (path == "/api/albums/" + Album)
             {
@@ -231,6 +246,48 @@ public class DataAndSyncTests
         await LibrarySync.RunAsync(client, db);
         var audio = new TrackAudio(db, settings, () => new ImmichClient(settings.Server, settings.ApiKey, handler));
         await Assert.ThrowsAnyAsync<Exception>(() => audio.GetMp3Async(db.LoadTracks()[hash]));
+    }
+
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(1)]      // forces several pages
+    public async Task ListsAnAlbumWhoseDetailOmitsItsAssets(int pageSize)
+    {
+        var originals = new Dictionary<string, byte[]>
+        {
+            [new string('a', 64)] = [1], [new string('b', 64)] = [2], [new string('c', 64)] = [3],
+        };
+        using var client = new ImmichClient("https://x.example.com", "good-key", new FakeImmich(originals, modern: true, pageSize: pageSize));
+        var assets = await client.GetAlbumAssetsAsync(Album);
+        Assert.Equal(4, assets.Count);
+        Assert.Equal(3, assets.Count(a => a.FileName.EndsWith(".png")));
+    }
+
+    [Fact]
+    public async Task UsesTheChosenAlbumName()
+    {
+        using var client = new ImmichClient("https://x.example.com", "good-key", new FakeImmich([], albumName: "Tunes"));
+        Assert.Null(await client.FindAlbumAsync(Me));                       // no "Music" album of mine
+        Assert.Equal(Album, await client.FindAlbumAsync(Me, "Tunes"));
+        Assert.Null(await client.FindAlbumAsync(Me, "tunes"));              // names match exactly
+    }
+
+    [Fact]
+    public async Task SyncNamesTheAlbumItLookedFor()
+    {
+        using var db = new MusichDb(":memory:");
+        using var client = new ImmichClient("https://x.example.com", "good-key", new FakeImmich([], albumName: "Tunes"));
+        var error = await Assert.ThrowsAsync<ImmichException>(() => LibrarySync.RunAsync(client, db, albumName: "Mixes"));
+        Assert.Contains("Mixes", error.Message);
+    }
+
+    [Fact]
+    public async Task SyncRefusesAnAlbumWithoutMusichSongs()
+    {
+        using var db = new MusichDb(":memory:");
+        using var client = new ImmichClient("https://x.example.com", "good-key", new FakeImmich([]));
+        var error = await Assert.ThrowsAsync<ImmichException>(() => LibrarySync.RunAsync(client, db));
+        Assert.Contains("none are Musich songs", error.Message);
     }
 
     [Fact]
