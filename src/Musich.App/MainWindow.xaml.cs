@@ -106,12 +106,46 @@ public partial class MainWindow : Window
         NavLibrary.IsChecked = library;
         NavSettings.IsChecked = !library;
         NavLibrary.IsEnabled = App.Settings.IsConfigured;
+        NavPlaylists.IsEnabled = App.Settings.IsConfigured;
         if (!library) Setup.Refresh();
         else OnLibraryChanged();
     }
 
     private void OnNavLibrary(object sender, RoutedEventArgs e) => ShowPage(true);
     private void OnNavSettings(object sender, RoutedEventArgs e) => ShowPage(false);
+
+    /// <summary>Lists the playlists, by name, with where each would pick up; choosing one opens it.</summary>
+    private void OnNavPlaylists(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = NavPlaylists, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        var playlists = _player.Playlists.Keys.Where(_player.Index.IsFolder)
+            .OrderBy(VirtualLibrary.NameOf, NaturalComparer.Instance).ThenBy(p => p, NaturalComparer.Instance).ToList();
+        if (playlists.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "No playlists yet. Right-click a folder and choose Make a playlist.", IsEnabled = false });
+        }
+        foreach (var folder in playlists)
+        {
+            var where = VirtualLibrary.Parent(folder);
+            var status = _player.PlaylistStatus(folder);
+            var header = new StackPanel();
+            header.Children.Add(new TextBlock { Text = VirtualLibrary.NameOf(folder), FontWeight = FontWeights.SemiBold });
+            header.Children.Add(new TextBlock
+            {
+                Text = string.Join(" · ", new[] { where.Length == 0 ? "Library" : where.Replace("/", " › "), status }.Where(t => !string.IsNullOrEmpty(t))),
+                FontSize = 11, Foreground = (System.Windows.Media.Brush)FindResource("MutedBrush"),
+            });
+            var item = new MenuItem { Header = header, Icon = new TextBlock { Text = "🎶" } };
+            item.Click += (_, _) =>
+            {
+                ShowPage(true);
+                OpenFolder(folder);
+            };
+            menu.Items.Add(item);
+        }
+        NavPlaylists.ContextMenu = menu;
+        menu.IsOpen = true;
+    }
     private void OnSyncMenu(object sender, RoutedEventArgs e) => ShowPage(false);
 
     // ---- toast -----------------------------------------------------------------------------------
@@ -148,7 +182,7 @@ public partial class MainWindow : Window
         var index = _player.Index;
         FolderNode Make(string path)
         {
-            var node = new FolderNode { Path = path, Name = path.Length == 0 ? "Library" : VirtualLibrary.NameOf(path), IsExpanded = _treeOpen.Contains(path) };
+            var node = new FolderNode { Path = path, Name = path.Length == 0 ? "Library" : VirtualLibrary.NameOf(path), IsPlaylist = _player.IsPlaylist(path), IsExpanded = _treeOpen.Contains(path) };
             node.Count = index.TracksUnder(path, true).Count.ToString();
             node.PropertyChanged += (_, e) =>
             {
@@ -213,7 +247,7 @@ public partial class MainWindow : Window
         var songs = _player.Index.TracksUnder(path, true).Count;
         return new RowItem
         {
-            Path = path, IsFolder = true, Depth = depth, Name = VirtualLibrary.NameOf(path), Title = VirtualLibrary.NameOf(path),
+            Path = path, IsFolder = true, IsPlaylist = _player.IsPlaylist(path), Depth = depth, Name = VirtualLibrary.NameOf(path), Title = VirtualLibrary.NameOf(path),
             Detail = songs == 1 ? "1 song" : $"{songs} songs", Expanded = _expanded.Contains(path),
         };
     }
@@ -351,8 +385,11 @@ public partial class MainWindow : Window
         LoopToggle.IsChecked = _player.Queue.Loop;
 
         var controls = _player.ControlsPlayer(_folder, _search.Length > 0, VisiblePaths());
-        PlayButton.Content = !controls ? "▶ Play" : state == SongState.Loading ? "Loading…" : state == SongState.Playing ? "⏸ Pause" : "▶ Resume";
-        StartOverItem.IsEnabled = _search.Length == 0 && _player.Queue.CanResume(_folder, _player.IncludeSubfolders, _player.Finished);
+        var place = !controls && _search.Length == 0 && _player.HasPlace(_folder);
+        PlayButton.Content = place ? "▶ Resume" : !controls ? "▶ Play" : state == SongState.Loading ? "Loading…" : state == SongState.Playing ? "⏸ Pause" : "▶ Resume";
+        StartOverItem.IsEnabled = _search.Length == 0 && (place || _player.Queue.CanResume(_folder, _player.DeepFor(_folder), _player.Finished));
+        PlaylistItem.IsEnabled = _search.Length == 0 && _folder.Length > 0;
+        PlaylistItem.IsChecked = _player.IsPlaylist(_folder);
     }
 
     private void OnPlayFolder(object sender, RoutedEventArgs e)
@@ -376,6 +413,16 @@ public partial class MainWindow : Window
             _player.PlayFrom(visible[Random.Shared.Next(visible.Length)], _folder, _search, visible);
         }
         else _player.PlayFolder(_folder, true);
+    }
+
+    private void OnPlaylistToggle(object sender, RoutedEventArgs e) => TogglePlaylist(_folder);
+
+    private void TogglePlaylist(string folder)
+    {
+        if (folder.Length == 0) return;
+        var on = !_player.IsPlaylist(folder);
+        _player.SetPlaylist(folder, on);
+        ShowToast(on ? $"{VirtualLibrary.NameOf(folder)} is a playlist. It will pick up where you left off." : $"{VirtualLibrary.NameOf(folder)} is a plain folder again.", false);
     }
 
     private void OnStartOver(object sender, RoutedEventArgs e) => _player.PlayFolder(_folder, null, fromStart: true);
@@ -650,7 +697,12 @@ public partial class MainWindow : Window
         }
 
         Add("▶ Play", () => _player.PlaySelected(items));
-        if (items.Count == 1 && index.IsFolder(items[0])) Add("Open folder", () => OpenFolder(items[0]));
+        if (items.Count == 1 && index.IsFolder(items[0]))
+        {
+            Add("Open folder", () => OpenFolder(items[0]));
+            var folder = items[0];
+            Add(_player.IsPlaylist(folder) ? "✓ Playlist (remembers its place)" : "Make a playlist", () => TogglePlaylist(folder));
+        }
         else if (items.Count == 1 && _search.Length > 0) Add("Show its folder", () => OpenFolder(VirtualLibrary.Parent(items[0])));
         menu.Items.Add(new Separator());
         Add("Copy to…", () => ChooseDestination("copy"));

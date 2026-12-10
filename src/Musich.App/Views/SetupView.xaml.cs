@@ -204,7 +204,18 @@ public partial class SetupView : UserControl
 
     private async void OnSync(object sender, RoutedEventArgs e) => await SyncAsync(thenFinish: false);
 
-    private async Task SyncAsync(bool thenFinish)
+    private async void OnResetFolders(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        if (MessageBox.Show(Window.GetWindow(this),
+                "Reset the folders?\n\nEvery folder and playlist on this PC is deleted, including folders you made, songs you moved or copied, and the places saved in playlists. "
+                + "All songs are then filed again into By Artist and Album and Imported, as they come from Musich.\n\n"
+                + "Songs saved for offline, visualizations and stems are kept. This cannot be undone.",
+                "Musich Player", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+        await SyncAsync(thenFinish: false, reset: true);
+    }
+
+    private async Task SyncAsync(bool thenFinish, bool reset = false)
     {
         if (_busy) return;
         var settings = App.Settings;
@@ -222,9 +233,11 @@ public partial class SetupView : UserControl
         try
         {
             using var client = new ImmichClient(settings.Server, settings.ApiKey);
-            var result = await LibrarySync.RunAsync(client, App.Db, progress, settings.AlbumName);
+            var result = await LibrarySync.RunAsync(client, App.Db, progress, settings.AlbumName, reset);
             App.Player.ReloadLibrary();
-            var text = $"Synced: {result.Songs} songs, {result.NewSongs} new.";
+            var text = reset
+                ? $"Folders reset: {result.Songs} songs filed into the default folders."
+                : $"Updated: {result.Songs} songs, {result.NewSongs} new.";
             if (result.Unreadable > 0) text += $" {result.Unreadable} could not be read and were skipped.";
             Say(text);
             ShowCounts();

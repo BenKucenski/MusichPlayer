@@ -72,7 +72,7 @@ public sealed class VirtualLibrary
         {
             CheckName(name);
             var target = Join(destination, name);
-            if (folders.ContainsKey(target) || paths.ContainsKey(target))
+            if (Clashes(target, folders.Keys, paths.Keys))
             {
                 throw new LibraryException("That name is already used in this folder.");
             }
@@ -105,7 +105,7 @@ public sealed class VirtualLibrary
                     var target = Join(Parent(source), name);
                     if (target != source)
                     {
-                        if (folders.ContainsKey(target) || paths.ContainsKey(target))
+                        if (!string.Equals(target, source, StringComparison.OrdinalIgnoreCase) && Clashes(target, folders.Keys, paths.Keys))
                         {
                             throw new LibraryException("That name is already used in this folder.");
                         }
@@ -125,6 +125,31 @@ public sealed class VirtualLibrary
         foreach (var path in folders.Keys.Where(f => !derived.Contains(f))) explicitFolders.Add(path);
         explicitFolders.Remove("");
         return new VirtualLibrary(paths, explicitFolders);
+    }
+
+    /// <summary>Names are told apart without regard to case: "Gaga" and "GaGa" are the same folder.</summary>
+    private static bool Clashes(string target, IEnumerable<string> folders, IEnumerable<string> paths) =>
+        folders.Concat(paths).Any(p => string.Equals(p, target, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Where a folder ends up after an edit: its new path, or null when the edit removed it.
+    /// Used to keep per-folder settings (playlists) with their folder.
+    /// </summary>
+    public static string? Relocate(string folder, string action, IReadOnlyList<string> items, string destination, string name)
+    {
+        foreach (var source in items)
+        {
+            if (folder != source && !Within(folder, source)) continue;
+            var target = action switch
+            {
+                "delete" => null,
+                "rename" => Join(Parent(source), name),
+                "move" => Join(destination, NameOf(source)),
+                _ => source,
+            };
+            return target is null ? null : target + folder[source.Length..];
+        }
+        return folder;
     }
 
     private static (Dictionary<string, string> Tracks, HashSet<string> Folders) Contents(

@@ -17,7 +17,15 @@ public sealed class LibraryIndex
             _tracksIn[folder] = [];
         }
         foreach (var folder in Folders.Where(f => f.Length > 0)) _children[VirtualLibrary.Parent(folder)].Add(folder);
-        foreach (var kids in _children.Values) kids.Sort((a, b) => NaturalComparer.Instance.Compare(VirtualLibrary.NameOf(a), VirtualLibrary.NameOf(b)));
+        // The default folders lead the top level; everything else is by name.
+        foreach (var kids in _children.Values)
+        {
+            kids.Sort((a, b) =>
+            {
+                var c = LibraryLayout.Rank(a).CompareTo(LibraryLayout.Rank(b));
+                return c != 0 ? c : NaturalComparer.Instance.Compare(VirtualLibrary.NameOf(a), VirtualLibrary.NameOf(b));
+            });
+        }
 
         var tracks = new List<LibraryTrack>();
         foreach (var (path, hash) in tree.Paths)

@@ -21,11 +21,23 @@ On first start the **Connect to Immich** page asks for:
 **Test connection** checks the server, the Music album and the key; **Save and sync library** stores them and reads the album.
 The API key and identity are encrypted with Windows DPAPI (current user) before they are saved.
 
-### Bringing your folders over
+### Default folders
 
-The web app keeps its folder layout in its own `catalog.json` (in its data folder under `libraries/<hash>/`), not in Immich.
-Without it, synced songs are filed under `Artist / Album`. To carry your existing folders over, use
-**Settings → Import catalog.json…**. After that you can organize here independently; the two catalogs do not sync.
+The first sync files every song into two folders at the top of the library:
+
+* **By Artist and Album**: `Artist / Album / NN Title.mp3`, from the song's tags.
+* **Imported**: the folders the songs were in on disk when they were imported into Musich. The web importer writes each
+  song's relative paths into its Immich asset description (`musich-paths`, then one path per line), so this works from Immich
+  alone. For songs imported before that, run `php tasks/tag_paths.php YOUR_MUSICH_EMAIL` once in the web app (its key needs
+  `asset.update`). Songs with no recorded path are only in By Artist and Album.
+
+Folder names are matched without regard to case, and the first spelling found is kept: if `Gaga` is seen first, songs
+tagged `GaGa` go into `Gaga`. The same applies when you make or rename folders.
+
+**Settings → Update from Musich** files songs that are new since the last update and leaves your own folders alone.
+**Settings → Reset folders…** (asks first) deletes every folder and playlist on this PC and files all songs into the default
+folders again. Offline songs, visualizations and stems are kept. **Import catalog.json…** still brings over folders organized in
+the web app; after that the two catalogs do not sync.
 
 ## Using it
 
@@ -34,6 +46,9 @@ Without it, synced songs are filed under `Artist / Album`. To carry your existin
   of the library).
 * **Play / Resume / Start over**, Shuffle (keeps its order), Loop, Include subfolders: same rules as the web player. The queue
   and position are restored on restart (paused).
+* **Playlists**: right-click a folder → Make a playlist (or Options → Playlist). A playlist (🎶) remembers its own place: the
+  order, the song and the time. Play something else and come back, and Play becomes Resume and picks up there. Start over
+  begins it again. A playlist always plays the songs in its subfolders too, and keeps its place when renamed or moved.
 * **Offline**: Options → Save offline (selection or open folder), or Settings → "Save every song I play". Saved songs show ⬇ and
   play with no connection. They are stored in SQLite **still encrypted** and decrypted in memory only while playing.
 * **Equalizer**: preamp + 10 bands (same layout/presets as the web app), your own presets are saved.
@@ -56,7 +71,7 @@ Without it, synced songs are filed under `Artist / Album`. To carry your existin
 ## Not in this version
 
 * Car mode, and SSH-key and plugin age identities (only `AGE-SECRET-KEY-1…` and `AGE-SECRET-KEY-PQ-1…` are supported).
-* Importing or encrypting new music; use the web app's importer, then Sync.
+* Importing or encrypting new music; use the web app's importer, then Update from Musich.
 
 ## Install from source
 

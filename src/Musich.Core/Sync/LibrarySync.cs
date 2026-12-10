@@ -10,8 +10,9 @@ public sealed record SyncProgress(string Message, int Done, int Total);
 public sealed record SyncResult(int Songs, int NewSongs, int Unreadable);
 
 /// <summary>
-/// Lists the owned "Music" album, reads the manifest of each song we have not seen (only the start of
-/// each PNG is downloaded), and files new songs under Artist/Album until the user moves them.
+/// Lists the owned music album, reads the manifest of each song we have not seen (only the start of
+/// each PNG is downloaded), and files new songs into the default folders (see <see cref="LibraryLayout"/>).
+/// With reset, every folder is thrown away first and the whole library is filed afresh.
 /// </summary>
 public static partial class LibrarySync
 {
@@ -19,7 +20,7 @@ public static partial class LibrarySync
     private static partial Regex HashName();
 
     public static async Task<SyncResult> RunAsync(ImmichClient immich, MusichDb db, IProgress<SyncProgress>? progress = null, string albumName = "Music",
-        CancellationToken ct = default)
+        bool reset = false, CancellationToken ct = default)
     {
         progress?.Report(new SyncProgress("Connecting to Immich…", 0, 0));
         var (owner, _) = await immich.GetMeAsync(ct);
@@ -89,36 +90,19 @@ public static partial class LibrarySync
         await Task.WhenAll(tasks);
 
         db.UpsertTracks(fresh);
+        db.SaveSources(wanted.DistinctBy(w => w.Hash).ToDictionary(w => w.Hash, w => LibraryLayout.ParseSources(w.Asset.Description)));
         var tracks = db.LoadTracks();
-        var tree = db.LoadTree();
+        var tree = reset ? new VirtualLibrary() : db.LoadTree();
         var filed = tree.Paths.Values.ToHashSet();
-        var newSongs = 0;
-        foreach (var track in tracks.Values.Where(t => !filed.Contains(t.Hash))
-                     .OrderBy(t => t.Artist, NaturalComparer.Instance).ThenBy(t => t.Album, NaturalComparer.Instance)
-                     .ThenBy(t => t.Disc).ThenBy(t => t.Number))
+        // New songs are filed in the order Immich lists them, so the first spelling of a name found is the one kept.
+        var order = wanted.Select(w => w.Hash).Distinct().ToList();
+        var songs = order.Where(h => tracks.ContainsKey(h) && !filed.Contains(h)).Select(h => tracks[h]).ToList();
+        if (songs.Count > 0 || tree.Paths.Count == 0)
         {
-            tree.Paths[DefaultPath(track, tree.Paths)] = track.Hash;
-            newSongs++;
+            tree = LibraryLayout.Fill(tree, songs, db.LoadSources());
         }
+        if (reset) db.ClearPlaylists();
         db.SaveTree(tree);
-        return new SyncResult(tracks.Count, newSongs, unreadable);
-    }
-
-    /// <summary>Artist/Album/NN Title.mp3, made safe and unique.</summary>
-    public static string DefaultPath(TrackRecord track, IReadOnlyDictionary<string, string> taken)
-    {
-        string Safe(string text, string fallback)
-        {
-            var cleaned = new string(text.Select(c => c is '/' or '\\' or ':' or '*' or '?' or '"' or '<' or '>' or '|' || c < ' ' ? '_' : c).ToArray())
-                .Trim().TrimEnd('.');
-            return cleaned.Length == 0 ? fallback : cleaned.Length > 120 ? cleaned[..120] : cleaned;
-        }
-
-        var folder = Safe(track.Artist, "Unknown artist") + "/" + Safe(track.Album, "Unknown album");
-        var number = track.Number > 0 ? track.Number.ToString("00") + " " : "";
-        var title = Safe(track.Title, track.Hash[..8]);
-        var path = $"{folder}/{number}{title}.mp3";
-        for (var n = 2; taken.ContainsKey(path); n++) path = $"{folder}/{number}{title} ({n}).mp3";
-        return path;
+        return new SyncResult(tracks.Count, songs.Count, unreadable);
     }
 }

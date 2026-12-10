@@ -6,7 +6,8 @@ namespace Musich.Core.Immich;
 
 public sealed class ImmichException(string message, Exception? inner = null) : Exception(message, inner);
 
-public sealed record ImmichAsset(string Id, string FileName);
+/// <summary>An Immich asset; Description is where the Musich importer records the song's original folder paths.</summary>
+public sealed record ImmichAsset(string Id, string FileName, string? Description = null);
 
 public sealed partial class ImmichClient : IDisposable
 {
@@ -92,7 +93,7 @@ public sealed partial class ImmichClient : IDisposable
 
         for (var page = 1; page <= 2000; page++)
         {
-            var body = JsonSerializer.Serialize(new { albumIds = new[] { albumId }, size = 1000, page });
+            var body = JsonSerializer.Serialize(new { albumIds = new[] { albumId }, size = 1000, page, withExif = true });
             using var doc = await GetJsonAsync("/search/metadata", ct, body);
             if (!doc.RootElement.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Object) break;
             if (assets.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array) AddAssets(items, list);
@@ -107,7 +108,9 @@ public sealed partial class ImmichClient : IDisposable
         {
             if (Str(asset, "id") is { } id && Str(asset, "originalFileName") is { } name)
             {
-                list.Add(new ImmichAsset(id, name));
+                var description = asset.TryGetProperty("exifInfo", out var exif) && exif.ValueKind == JsonValueKind.Object
+                    ? Str(exif, "description") : null;
+                list.Add(new ImmichAsset(id, name, description ?? Str(asset, "description")));
             }
         }
     }

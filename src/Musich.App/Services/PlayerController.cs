@@ -55,6 +55,8 @@ public sealed class PlayerController : IDisposable
     public PlayQueue Queue { get; }
     public LibraryIndex Index { get; private set; }
     public Dictionary<string, TrackRecord> Records { get; private set; } = [];
+    /// <summary>Playlist folders and their saved places (null until played).</summary>
+    public Dictionary<string, string?> Playlists { get; private set; } = [];
     public HashSet<string> SavedHashes { get; private set; } = [];
 
     public bool Loading { get; private set; }
@@ -95,6 +97,7 @@ public sealed class PlayerController : IDisposable
     {
         Records = Db.LoadTracks();
         Index = new LibraryIndex(Db.LoadTree(), Records);
+        Playlists = Db.LoadPlaylists();
         SavedHashes = Db.CachedHashes();
         Queue.Refresh(Index);
         LibraryChanged?.Invoke();
@@ -112,7 +115,16 @@ public sealed class PlayerController : IDisposable
     {
         try
         {
-            Db.SaveTree(Index.Tree.Apply(action, items, destination, name));
+            StashPlace();
+            var tree = Index.Tree.Apply(action, items, destination, name);
+            // Playlists go where their folder went, and end with it.
+            var playlists = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var (folder, place) in Playlists)
+            {
+                if (VirtualLibrary.Relocate(folder, action, items, destination, name) is { } moved) playlists[moved] = place;
+            }
+            Db.SaveTree(tree);
+            Db.SavePlaylists(playlists);
         }
         catch (LibraryException e)
         {
@@ -121,6 +133,57 @@ public sealed class PlayerController : IDisposable
         ReloadLibrary();
         SaveQueue();
         return null;
+    }
+
+    // ---- playlists -------------------------------------------------------------------------------------
+
+    public bool IsPlaylist(string folder) => Playlists.ContainsKey(folder);
+
+    /// <summary>What a playlist would pick up with: "Now playing" or "Paused here", the saved song's title, or null when it starts from the top.</summary>
+    public string? PlaylistStatus(string folder)
+    {
+        if (Queue.Source == folder && Current is not null && !Finished) return State == SongState.Playing ? "Now playing" : "Paused here";
+        if (!Playlists.TryGetValue(folder, out var place) || PlayQueue.PlaceSong(place) is not { } song) return null;
+        return Index.Track(VirtualLibrary.Join(folder, song)) is { } track ? "Resume at " + track.Title : null;
+    }
+
+    /// <summary>A playlist always plays everything in it; other folders follow Include subfolders.</summary>
+    public bool DeepFor(string folder) => IncludeSubfolders || IsPlaylist(folder);
+
+    /// <summary>Whether Play on this playlist would carry on from a saved place rather than start it.</summary>
+    public bool HasPlace(string folder) =>
+        Playlists.TryGetValue(folder, out var place) && place is not null && !Queue.IsQueued(folder, Queue.Deep);
+
+    public void SetPlaylist(string folder, bool on)
+    {
+        if (folder.Length == 0 || !Index.IsFolder(folder)) return;
+        Db.SetPlaylist(folder, on);
+        Playlists = Db.LoadPlaylists();
+        if (on && Queue.Source == folder) StashPlace();
+        LibraryChanged?.Invoke();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Keeps the place in the playlist now playing, so going to another list and back picks it up again.</summary>
+    private void StashPlace()
+    {
+        if (Queue.Source is not { } folder || !Playlists.ContainsKey(folder)) return;
+        var place = Finished ? null : Queue.SavePlace((Ready ? Audio.Position : RestoreTime).TotalSeconds);
+        if (Playlists[folder] == place) return;
+        Playlists[folder] = place;
+        Db.SavePlace(folder, place);
+    }
+
+    /// <summary>Starts a playlist at its saved place. False when it has none.</summary>
+    private bool ResumePlaylist(string folder)
+    {
+        if (!Playlists.TryGetValue(folder, out var place) || place is null) return false;
+        var seconds = Queue.RestorePlace(place, Index, folder);
+        if (seconds is null) return false;
+        Settings.Shuffle = Queue.Shuffle;
+        SaveQueue();
+        _ = LoadTrackAsync(Queue.Position, TimeSpan.FromSeconds(seconds.Value));
+        return true;
     }
 
     // ---- state ----------------------------------------------------------------------------------
@@ -142,7 +205,7 @@ public sealed class PlayerController : IDisposable
     public bool ControlsPlayer(string openFolder, bool searching, IReadOnlyCollection<string> visiblePaths)
     {
         var playing = Current;
-        if (!searching) return Queue.CanResume(openFolder, IncludeSubfolders, Finished);
+        if (!searching) return Queue.CanResume(openFolder, DeepFor(openFolder), Finished);
         return playing is not null && !Finished && Queue.Source is null && visiblePaths.Contains(playing.Path);
     }
 
@@ -150,6 +213,7 @@ public sealed class PlayerController : IDisposable
 
     private void StartQueue(List<QueueEntry> items, string? source, bool deep, string? start = null)
     {
+        StashPlace();
         var position = Queue.Start(items, source, deep, start);
         if (position < 0)
         {
@@ -162,11 +226,21 @@ public sealed class PlayerController : IDisposable
     /// <summary>random: true shuffles afresh, false plays in order, null leaves the shuffle setting alone.</summary>
     public void PlayFolder(string folder, bool? random, bool fromStart = false)
     {
-        var deep = IncludeSubfolders;
+        var deep = DeepFor(folder);
         if (random != true && !fromStart && Queue.CanResume(folder, deep, Finished))
         {
             ResumeIn(folder);
             return;
+        }
+        if (random != true && !fromStart && !Queue.IsQueued(folder, Queue.Deep))
+        {
+            StashPlace();
+            if (ResumePlaylist(folder)) return;
+        }
+        if (fromStart && Playlists.ContainsKey(folder))
+        {
+            Playlists[folder] = null;
+            Db.SavePlace(folder, null);
         }
         if (random is { } on) SetShuffle(on);
         if (fromStart && Queue.IsQueued(folder, deep)) _ = LoadTrackAsync(0);
@@ -176,9 +250,10 @@ public sealed class PlayerController : IDisposable
     /// <summary>Carries on with the current song, with the rest of this folder's songs around it.</summary>
     private void ResumeIn(string folder)
     {
-        if (Queue.Source is null || !Queue.IsQueued(folder, IncludeSubfolders))
+        if (Queue.Source is null || !Queue.IsQueued(folder, DeepFor(folder)))
         {
-            Queue.ResumeIn(Index, folder, IncludeSubfolders);
+            StashPlace();
+            Queue.ResumeIn(Index, folder, DeepFor(folder));
             SaveQueue();
             SavePosition(true);
         }
@@ -198,7 +273,7 @@ public sealed class PlayerController : IDisposable
         }
         else
         {
-            var deep = IncludeSubfolders;
+            var deep = DeepFor(openFolder);
             var folder = deep && VirtualLibrary.Within(path, openFolder) ? openFolder : VirtualLibrary.Parent(path);
             var at = Queue.Items.FindIndex(i => i.Path == path);
             if (at > -1 && Queue.IsQueued(folder, deep)) _ = LoadTrackAsync(at);
@@ -549,6 +624,7 @@ public sealed class PlayerController : IDisposable
         var playing = Current;
         if (playing is null || (!force && DateTime.UtcNow - _lastSaved < TimeSpan.FromSeconds(1))) return;
         _lastSaved = DateTime.UtcNow;
+        StashPlace();
         Settings.Playback = JsonSerializer.Serialize(new Session(playing.Path, playing.Hash,
             (Ready ? Audio.Position : RestoreTime).TotalSeconds, Finished));
     }

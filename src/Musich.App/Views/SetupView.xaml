@@ -46,10 +46,11 @@
                     <StackPanel>
                         <TextBlock Text="Library" FontSize="18" FontWeight="SemiBold" />
                         <TextBlock Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,6,0,12"
-                                   Text="Folders are kept on this PC. Sync lists the Music album and files any new songs under Artist / Album. To bring over the folders you already organized in the web app, import its catalog.json (found in the web app's data folder under libraries)." />
+                                   Text="Folders are kept on this PC. New songs go into two folders: By Artist and Album, and Imported, which keeps the folders your music was in on disk when it was imported into Musich. Update from Musich adds songs that are new since the last update and leaves your own folders alone." />
                         <StackPanel Orientation="Horizontal">
-                            <Button Content="Sync library from Immich" Click="OnSync" />
-                            <Button Content="Import catalog.json…" Margin="10,0,0,0" Click="OnImportCatalog" />
+                            <Button Content="Update from Musich" Click="OnSync" ToolTip="Adds new songs from Immich to the default folders" />
+                            <Button Content="Reset folders…" Margin="10,0,0,0" Click="OnResetFolders" ToolTip="Deletes every folder and playlist on this PC and files all songs into the default folders again" />
+                            <Button Content="Import catalog.json…" Margin="10,0,0,0" Click="OnImportCatalog" ToolTip="Brings over folders organized in the Musich web app" />
                         </StackPanel>
                         <TextBlock x:Name="LibraryStatus" Margin="0,12,0,0" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" />
                     </StackPanel>

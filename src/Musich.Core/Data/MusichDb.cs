@@ -32,6 +32,8 @@ public sealed class MusichDb : IDisposable
                 hash TEXT PRIMARY KEY, payload BLOB NOT NULL, size INTEGER NOT NULL, saved_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS visuals (hash TEXT PRIMARY KEY, mode TEXT NOT NULL, saved INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS presets (name TEXT PRIMARY KEY, json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS sources (hash TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (hash, path));
+            CREATE TABLE IF NOT EXISTS playlists (folder TEXT PRIMARY KEY, place TEXT);
             CREATE TABLE IF NOT EXISTS stem_jobs (
                 hash TEXT PRIMARY KEY, state TEXT NOT NULL, json TEXT NOT NULL, updated_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS stem_files (
@@ -139,9 +141,51 @@ public sealed class MusichDb : IDisposable
         foreach (var folder in tree.Explicit) Run("INSERT INTO folders(path) VALUES($p)", ("$p", folder));
     });
 
+    // ---- where songs were on disk (from the Musich importer) -----------------------------------------
+
+    /// <summary>Replaces the original paths of these songs. An empty list means none are known.</summary>
+    public void SaveSources(IReadOnlyDictionary<string, IReadOnlyList<string>> sources) => InTransaction(() =>
+    {
+        foreach (var (hash, paths) in sources)
+        {
+            Run("DELETE FROM sources WHERE hash=$h", ("$h", hash));
+            foreach (var path in paths) Run("INSERT OR IGNORE INTO sources(hash,path) VALUES($h,$p)", ("$h", hash), ("$p", path));
+        }
+    });
+
+    public Dictionary<string, IReadOnlyList<string>> LoadSources() =>
+        Query("SELECT hash,path FROM sources ORDER BY hash,path", r => (Hash: r.GetString(0), Path: r.GetString(1)))
+            .GroupBy(r => r.Hash)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(r => r.Path).ToList());
+
+    // ---- playlists: folders that remember where you were -----------------------------------------------
+
+    /// <summary>Every playlist folder, with its saved place (null until it has been played).</summary>
+    public Dictionary<string, string?> LoadPlaylists() =>
+        Query("SELECT folder,place FROM playlists", r => (r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1)))
+            .ToDictionary(p => p.Item1, p => p.Item2, StringComparer.Ordinal);
+
+    public void SetPlaylist(string folder, bool on)
+    {
+        if (on) Run("INSERT OR IGNORE INTO playlists(folder) VALUES($f)", ("$f", folder));
+        else Run("DELETE FROM playlists WHERE folder=$f", ("$f", folder));
+    }
+
+    public void SavePlace(string folder, string? place) =>
+        Run("UPDATE playlists SET place=$p WHERE folder=$f", ("$f", folder), ("$p", place));
+
+    /// <summary>Replaces every playlist at once (after folders were renamed, moved or deleted).</summary>
+    public void SavePlaylists(IReadOnlyDictionary<string, string?> playlists) => InTransaction(() =>
+    {
+        Run("DELETE FROM playlists");
+        foreach (var (folder, place) in playlists) Run("INSERT INTO playlists(folder,place) VALUES($f,$p)", ("$f", folder), ("$p", place));
+    });
+
+    public void ClearPlaylists() => Run("DELETE FROM playlists");
+
     public void ClearCatalog() => InTransaction(() =>
     {
-        foreach (var table in new[] { "paths", "folders", "tracks", "audio_cache", "visuals", "stem_files", "stem_jobs" }) Run("DELETE FROM " + table);
+        foreach (var table in new[] { "paths", "folders", "sources", "playlists", "tracks", "audio_cache", "visuals", "stem_files", "stem_jobs" }) Run("DELETE FROM " + table);
     });
 
     // ---- offline audio ----------------------------------------------------------------------

@@ -39,6 +39,7 @@ public sealed class RowItem : Notifier
 
     public required string Path { get; init; }
     public bool IsFolder { get; init; }
+    public bool IsPlaylist { get; init; }
     public int Depth { get; init; }
     public string Name { get; init; } = "";
     public string Title { get; init; } = "";
@@ -92,7 +93,7 @@ public sealed class RowItem : Notifier
         _ => "Play",
     };
 
-    public string NumberText => IsFolder ? "📁" : State == SongState.None ? (Number > 0 ? Number.ToString() : "") : "♪";
+    public string NumberText => IsFolder ? (IsPlaylist ? "🎶" : "📁") : State == SongState.None ? (Number > 0 ? Number.ToString() : "") : "♪";
     public Brush TitleBrush => State != SongState.None ? Accent : Plain;
     public string Markers => (Visual.Length > 0 ? "✨ " : "") + (Saved ? "⬇" : "");
     public string MarkersTip => (Visual.Length > 0 ? $"Visualization: {Visual}. " : "") + (Saved ? "Saved for offline." : "");
@@ -105,6 +106,9 @@ public sealed class FolderNode : Notifier
 
     public required string Path { get; init; }
     public string Name { get; init; } = "";
+    public bool IsPlaylist { get; init; }
+    /// <summary>The name shown in the tree, marked when the folder is a playlist.</summary>
+    public string Label => IsPlaylist ? "🎶 " + Name : Name;
     public ObservableCollection<FolderNode> Children { get; } = [];
 
     public string Count

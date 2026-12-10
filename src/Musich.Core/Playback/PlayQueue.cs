@@ -184,4 +184,55 @@ public sealed class PlayQueue(Random? random = null)
     }
 
     private sealed record Saved(string? Source, bool Deep, List<string> Paths, int Position, bool Shuffle);
+
+    // ---- playlists: a folder remembers its own place -------------------------------------------------
+
+    /// <summary>
+    /// This folder queue's place (order, song, seconds into it), with paths relative to the folder so the
+    /// place survives the playlist being renamed or moved. Null when the queue is not a folder's.
+    /// </summary>
+    public string? SavePlace(double seconds)
+    {
+        if (Source is null || Current is null) return null;
+        var prefix = Source.Length == 0 ? "" : Source + "/";
+        var paths = Items.Select(i => i.Path).Where(p => p.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(p => p[prefix.Length..]).ToList();
+        var current = Current.Path.StartsWith(prefix, StringComparison.Ordinal) ? Current.Path[prefix.Length..] : null;
+        return JsonSerializer.Serialize(new Place(Deep, paths, current, Shuffle, Math.Max(0, seconds)));
+    }
+
+    /// <summary>
+    /// Picks up a playlist where it was left: songs that are gone are dropped and new ones go on the end.
+    /// Returns the seconds into the song to start at, or null when there is no usable place.
+    /// </summary>
+    public double? RestorePlace(string? json, LibraryIndex index, string folder)
+    {
+        if (json is null || !index.IsFolder(folder)) return null;
+        Place? place;
+        try { place = JsonSerializer.Deserialize<Place>(json); }
+        catch (JsonException) { return null; }
+        if (place?.Paths is null || place.Current is null) return null;
+        var prefix = folder.Length == 0 ? "" : folder + "/";
+        var kept = place.Paths.Select(p => prefix + p).Where(index.HasTrack).Distinct().Select(p => Entry(index.Track(p)!)).ToList();
+        var position = kept.FindIndex(k => k.Path == prefix + place.Current);
+        if (position < 0) return null;
+        var known = kept.Select(k => k.Hash).Concat(kept.Select(k => k.Path)).ToHashSet();
+        kept.AddRange(FolderQueue(index, folder, place.Deep).Where(e => !known.Contains(e.Path) && !(place.Deep && known.Contains(e.Hash))));
+        Items = kept;
+        Position = position;
+        Source = folder;
+        Deep = place.Deep;
+        Shuffle = place.Shuffle;
+        return place.Seconds;
+    }
+
+    /// <summary>The path (relative to its folder) of the song a saved place stopped on, or null.</summary>
+    public static string? PlaceSong(string? json)
+    {
+        if (json is null) return null;
+        try { return JsonSerializer.Deserialize<Place>(json)?.Current; }
+        catch (JsonException) { return null; }
+    }
+
+    private sealed record Place(bool Deep, List<string> Paths, string? Current, bool Shuffle, double Seconds);
 }

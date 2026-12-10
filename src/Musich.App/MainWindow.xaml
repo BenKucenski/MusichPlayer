@@ -18,6 +18,7 @@
                 <DockPanel>
                     <TextBlock Text="musich" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,18,0" />
                     <ToggleButton x:Name="NavLibrary" Content="Library" Style="{StaticResource IconToggle}" Click="OnNavLibrary" />
+                    <Button x:Name="NavPlaylists" Content="🎶 Playlists ▾" Margin="6,0,0,0" Click="OnNavPlaylists" ToolTip="Go to one of your playlists" />
                     <ToggleButton x:Name="NavSettings" Content="Settings" Style="{StaticResource IconToggle}" Margin="6,0,0,0" Click="OnNavSettings" />
                     <Button x:Name="FullScreenButton" DockPanel.Dock="Right" Content="⛶ Full screen" ToolTip="Full screen (F11)" Click="OnFullScreenClick" />
                     <TextBlock x:Name="TopStatus" DockPanel.Dock="Right" Margin="0,0,14,0" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" />
@@ -39,7 +40,7 @@
                             <HierarchicalDataTemplate ItemsSource="{Binding Children}">
                                 <DockPanel>
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="12,0,6,0" VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" Padding="0,3" />
+                                    <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" Padding="0,3" />
                                 </DockPanel>
                             </HierarchicalDataTemplate>
                         </TreeView.ItemTemplate>
@@ -81,6 +82,7 @@
                                                 <MenuItem Header="Collapse all" Click="OnCollapseAll" />
                                                 <Separator />
                                                 <MenuItem Header="New folder…" Click="OnNewFolder" />
+                                                <MenuItem x:Name="PlaylistItem" Header="🎶 Playlist (remembers its place)" IsCheckable="True" Click="OnPlaylistToggle" />
                                                 <MenuItem Header="⬇ Save offline" Click="OnSaveOfflineMenu" ToolTip="Saves the selection, or the open folder" />
                                                 <MenuItem Header="Remove saved copies" Click="OnRemoveOfflineMenu" ToolTip="Of the selection, or the open folder" />
                                                 <Separator />
@@ -92,7 +94,7 @@
                                                 <Separator />
                                                 <MenuItem Header="✨ Visualizer" Click="OnVisualizer" InputGestureText="V" />
                                                 <MenuItem Header="⛶ Full screen" Click="OnFullScreenClick" InputGestureText="F11" />
-                                                <MenuItem Header="Sync library from Immich" Click="OnSyncMenu" />
+                                                <MenuItem Header="Update from Musich" Click="OnSyncMenu" ToolTip="Adds new songs from Immich to the default folders" />
                                             </ContextMenu>
                                         </Button.ContextMenu>
                                     </Button>

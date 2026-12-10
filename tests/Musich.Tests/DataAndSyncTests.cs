@@ -101,11 +101,53 @@ public class DataAndSyncTests
     public void DefaultPathsAreSafeAndUnique()
     {
         var track = LibraryTests.Rec("abcdef0123", "What?/Is*This", 7) with { Artist = "AC/DC", Album = "" };
-        var taken = new Dictionary<string, string>();
-        var first = LibrarySync.DefaultPath(track, taken);
-        Assert.Equal("AC_DC/Unknown album/07 What__Is_This.mp3", first);
-        taken[first] = "x";
-        Assert.Equal("AC_DC/Unknown album/07 What__Is_This (2).mp3", LibrarySync.DefaultPath(track, taken));
+        var other = track with { Hash = "fedcba9876" };
+        var tree = LibraryLayout.Fill(new VirtualLibrary(), [track, other], new Dictionary<string, IReadOnlyList<string>>());
+        Assert.Equal("abcdef0123", tree.Paths["By Artist and Album/AC_DC/Unknown album/07 What__Is_This.mp3"]);
+        Assert.Equal("fedcba9876", tree.Paths["By Artist and Album/AC_DC/Unknown album/07 What__Is_This (2).mp3"]);
+    }
+
+    [Fact]
+    public async Task SyncRebuildsImportedFoldersFromImmichAndResetStartsOver()
+    {
+        var binary = TestPackages.AgeBinary();
+        var identity = TestPackages.NewIdentity(out _);
+        if (binary is null) return;   // needs the reference age to make payloads
+        var originals = new Dictionary<string, byte[]>();
+        var descriptions = new Dictionary<string, string>();
+        foreach (var (title, artist, source) in new[] { ("One", "Gaga", "Pop/Gaga/One.mp3"), ("Two", "GaGa", "pop/gaga/Two.mp3"), ("Three", "Other", "") })
+        {
+            var mp3 = Encoding.ASCII.GetBytes(title + new string('x', 2000));
+            var hash = TestPackages.Sha256(mp3);
+            originals[hash] = TestPackages.Package(hash, TestPackages.AgeEncrypt(binary, identity.Recipient, mp3)!, title, artist, "Hits", "1/2");
+            if (source.Length > 0) descriptions[hash] = "musich-paths\n" + source + (title == "One" ? "\nMixes/One.mp3" : "");
+        }
+        var handler = new FakeImmich(originals, modern: true, descriptions: descriptions);
+        using var db = new MusichDb(":memory:");
+        using var client = new ImmichClient("https://photos.example.com", "good-key", handler);
+
+        Assert.Equal(3, (await LibrarySync.RunAsync(client, db)).NewSongs);
+        var paths = db.LoadTree().Paths.Keys.Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal([
+            "By Artist and Album/Gaga/Hits/01 One.mp3",
+            "By Artist and Album/Gaga/Hits/01 Two.mp3",
+            "By Artist and Album/Other/Hits/01 Three.mp3",
+            "Imported/Mixes/One.mp3",
+            "Imported/Pop/Gaga/One.mp3",
+            "Imported/Pop/Gaga/Two.mp3",
+        ], paths);
+        var index = new LibraryIndex(db.LoadTree(), db.LoadTracks());
+        Assert.Equal(["By Artist and Album", "Imported"], index.ChildFolders("").ToArray());
+
+        // Folders and playlists the user made stay through an update, and go with a reset.
+        db.SaveTree(index.Tree.Apply("create", [], "", "Road trip"));
+        db.SetPlaylist("Road trip", true);
+        Assert.Equal(0, (await LibrarySync.RunAsync(client, db)).NewSongs);
+        Assert.Contains("Road trip", db.LoadTree().Folders());
+        Assert.Equal(3, (await LibrarySync.RunAsync(client, db, reset: true)).NewSongs);
+        Assert.DoesNotContain("Road trip", db.LoadTree().Folders());
+        Assert.Empty(db.LoadPlaylists());
+        Assert.Equal(6, db.LoadTree().Paths.Count);
     }
 
     // ---- a fake Immich ----------------------------------------------------------------------
@@ -113,8 +155,13 @@ public class DataAndSyncTests
     private const string Me = "00000000-0000-0000-0000-00000000000a";
     private const string Album = "00000000-0000-0000-0000-0000000000a1";
 
-    private sealed class FakeImmich(Dictionary<string, byte[]> originals, string albumName = "Music", bool modern = false, int pageSize = 1000) : HttpMessageHandler
+    private sealed class FakeImmich(Dictionary<string, byte[]> originals, string albumName = "Music", bool modern = false, int pageSize = 1000,
+        Dictionary<string, string>? descriptions = null) : HttpMessageHandler
     {
+        private object[] Assets() => originals.Keys
+            .Select((h, i) => (object)new { id = AssetId(i), originalFileName = h + ".png", exifInfo = new { description = descriptions?.GetValueOrDefault(h) } })
+            .Append(new { id = AssetId(99), originalFileName = "IMG_0001.jpg" }).ToArray();
+
         public List<string> Requests { get; } = [];
         public string? Key { get; private set; }
 
@@ -143,8 +190,7 @@ public class DataAndSyncTests
                 using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync(ct).Result);
                 var page = body.RootElement.GetProperty("page").GetInt32();
                 Assert.Equal(Album, body.RootElement.GetProperty("albumIds")[0].GetString());
-                var all = originals.Keys.Select((h, i) => new { id = AssetId(i), originalFileName = h + ".png" })
-                    .Append(new { id = AssetId(99), originalFileName = "IMG_0001.jpg" }).ToArray();
+                var all = Assets();
                 var items = all.Skip((page - 1) * pageSize).Take(pageSize).ToArray();
                 var more = page * pageSize < all.Length;
                 return Task.FromResult(Json(new { assets = new { items, total = items.Length, count = items.Length, nextPage = more ? (page + 1).ToString() : null } }));
@@ -158,8 +204,7 @@ public class DataAndSyncTests
                 return Task.FromResult(Json(new
                 {
                     id = Album,
-                    assets = originals.Keys.Select((h, i) => new { id = AssetId(i), originalFileName = h + ".png" })
-                        .Append(new { id = AssetId(99), originalFileName = "IMG_0001.jpg" }).ToArray(),
+                    assets = Assets(),
                 }));
             }
             const string prefix = "/api/assets/";
@@ -209,7 +254,7 @@ public class DataAndSyncTests
 
         var result = await LibrarySync.RunAsync(client, db);
         Assert.Equal(new SyncResult(1, 1, 0), result);
-        Assert.Equal("The Band/First_Album/01 Intro.mp3", db.LoadTree().Paths.Single().Key);
+        Assert.Equal("By Artist and Album/The Band/First_Album/01 Intro.mp3", db.LoadTree().Paths.Single().Key);
 
         // Syncing again finds nothing new and does not fetch the song again.
         var downloads = handler.Requests.Count(r => r.EndsWith("/original"));
