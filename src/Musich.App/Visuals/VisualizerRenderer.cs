@@ -6,7 +6,7 @@ namespace Musich.App.Visuals;
 /// The web app's visualizations, drawn with Skia. Frames build on the last one (trails, tunnel feedback),
 /// so this keeps drawing into the same surface.
 /// </summary>
-public sealed class VisualizerRenderer
+public sealed partial class VisualizerRenderer
 {
     public static readonly (string Key, string Name)[] Modes =
     [
@@ -17,6 +17,7 @@ public sealed class VisualizerRenderer
         ("starfield", "Starfield"),
         ("hippy", "Hippy mode"),
         ("stems", "Stems"),
+        ("lava", "Lava lamps"),
     ];
 
     public static int IndexOf(string? key) => Math.Max(0, Array.FindIndex(Modes, m => m.Key == key));
@@ -79,6 +80,7 @@ public sealed class VisualizerRenderer
             case "starfield": Starfield(); break;
             case "hippy": Hippy(); break;
             case "stems": Stems(); break;
+            case "lava": Lava(); break;
         }
     }
 
