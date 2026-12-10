@@ -57,7 +57,7 @@ the web app; after that the two catalogs do not sync.
   finished stems (vocals, drums, bass, other) are kept in SQLite, sealed with AES-GCM under a key only your Windows account
   can read. "Mix stems" plays the song as its stems, with a level per stem and the web app's stem presets (Karaoke, Vocals
   only, …); your saved EQ presets remember the stem levels too. Unused stems are removed after the number of days you set.
-* **Visualizer** (`V`, or ✨): spectrum bars, oscilloscope, tunnel, starburst, starfield, **Hippy mode**, stem lanes, **Lava lamps** (one lamp per stem, vocals in the middle; low, middle and high without stems). With stems
+* **Visualizer** (`V`, or ✨): spectrum bars, oscilloscope, tunnel, starburst, starfield, **Hippy mode**, stem lanes, **Lava lamps** (one lamp per stem, vocals in the middle; low, middle and high without stems; a hard hit bursts a blob). With stems
   the drawings follow the real drums, bass and vocals; without, they guess from the frequencies. Each song can remember
   its own (📌 Save, or right-click → Visualization…). `F` toggles full screen inside the visualizer, `F11` toggles full screen
   for the whole app, `Esc` leaves. Arrow keys switch visualization.

@@ -9,13 +9,49 @@ namespace Musich.App.Visuals;
 /// </summary>
 public sealed partial class VisualizerRenderer
 {
-    private sealed class Wax { public double X, Y, Radius, Rise, Heat, Phase; }
+    /// <summary>A blob of wax. Spray is the droplets a burst throws out: they fly, slow, and melt away.</summary>
+    private sealed class Wax
+    {
+        public double X, Y, Radius, Rise, Heat, Phase;
+        public double Size = 1;
+        public bool Spray;
+        public double SpeedX, SpeedY, Life;
+    }
 
     private sealed class Lamp
     {
         public readonly List<Wax> Wax = [];
         public double Level;
         public double Glow;
+        public double Usual;     // how loud this stem has been over the last second or so
+        public double Recent;    // ... and over the last tenth of a second, to catch sudden jumps
+        public double LastHit;
+        public double Flash;
+    }
+
+    /// <summary>
+    /// A hard hit shatters the biggest blob: it shrinks to a core and throws droplets out that slow down,
+    /// melt back into the lamp and fade, while the core grows back.
+    /// </summary>
+    private void Burst(Lamp lamp, double strength)
+    {
+        var blob = lamp.Wax.Where(w => !w.Spray && w.Size > .7).MaxBy(w => w.Radius * w.Size);
+        if (blob is null) return;
+        var count = Math.Min(11, 5 + (int)(strength * 10));
+        for (var i = 0; i < count; i++)
+        {
+            var angle = Math.PI * 2 * (i + _random.NextDouble() * .6) / count;
+            var speed = .35 + strength * 1.1 + _random.NextDouble() * .35;
+            lamp.Wax.Add(new Wax
+            {
+                Spray = true, X = blob.X, Y = blob.Y, Radius = blob.Radius * (.22 + _random.NextDouble() * .22), Life = 1,
+                SpeedX = Math.Cos(angle) * speed * 2.4, SpeedY = Math.Sin(angle) * speed,
+            });
+        }
+        var spray = lamp.Wax.Where(w => w.Spray).ToList();
+        foreach (var old in spray.Take(Math.Max(0, spray.Count - 30))) lamp.Wax.Remove(old);
+        blob.Size = .3;
+        lamp.Flash = Math.Min(1.4, Math.Max(lamp.Flash, .6 + strength));
     }
 
     private readonly Dictionary<string, Lamp> _lamps = [];
@@ -102,7 +138,18 @@ public sealed partial class VisualizerRenderer
         {
             var (key, color, level) = lamps[i];
             var lamp = LampFor(key);
-            lamp.Level += (Math.Min(1, level) - lamp.Level) * Math.Min(1, dt * 8);
+            // A hard hit: a sudden jump (not a swell), well above how loud this stem has been, and not right after the last one.
+            var loud = Math.Min(1, level);
+            var seconds = now / 1000.0;
+            if (loud - lamp.Recent > .14 && loud > lamp.Usual * 1.4 + .1 && loud > .2 && seconds - lamp.LastHit > .35)
+            {
+                lamp.LastHit = seconds;
+                Burst(lamp, loud - lamp.Usual);
+            }
+            lamp.Recent += (loud - lamp.Recent) * Math.Min(1, dt * 10);
+            lamp.Usual += (loud - lamp.Usual) * Math.Min(1, dt * 1.2);
+            lamp.Flash *= Math.Exp(-dt * 5);
+            lamp.Level += (loud - lamp.Level) * Math.Min(1, dt * 8);
             lamp.Glow += (lamp.Level - lamp.Glow) * Math.Min(1, dt * 2);
             var voice = i == voiceAt;
             var height = _height * .86 * (voiceAt < 0 || voice ? 1 : .88);
@@ -123,7 +170,7 @@ public sealed partial class VisualizerRenderer
 
         // Light spilling onto the wall and table.
         using (var glow = SKShader.CreateRadialGradient(new SKPoint(middle, glassBottom - glassTall * .3f), width * (1.6f + (float)lamp.Glow),
-                   [color.WithAlpha((byte)(40 + lamp.Glow * 90)), SKColors.Transparent], SKShaderTileMode.Clamp))
+                   [color.WithAlpha((byte)Math.Min(255, 40 + lamp.Glow * 90 + lamp.Flash * 70)), SKColors.Transparent], SKShaderTileMode.Clamp))
         {
             _fill.Shader = glow;
             _canvas.DrawRect(middle - width * 3, glassTop - width, width * 6, height + width * 2, _fill);
@@ -150,7 +197,7 @@ public sealed partial class VisualizerRenderer
 
         // Liquid, lit from below.
         using (var liquid = SKShader.CreateLinearGradient(new SKPoint(0, glassTop), new SKPoint(0, glassBottom),
-                   [Shade(color, .12f), Shade(color, .22f + (float)lamp.Glow * .25f)], SKShaderTileMode.Clamp))
+                   [Shade(color, .12f + (float)lamp.Flash * .08f), Shade(color, .22f + (float)lamp.Glow * .25f + (float)lamp.Flash * .15f)], SKShaderTileMode.Clamp))
         {
             _fill.Shader = liquid;
             _canvas.DrawPath(glass, _fill);
@@ -160,8 +207,31 @@ public sealed partial class VisualizerRenderer
         // Wax: warmed at the bottom, it rises; at the top it cools and sinks. Louder means hotter.
         var heat = .25 + lamp.Level * 2.2;
         var time = Environment.TickCount64 / 1000.0;
-        foreach (var wax in lamp.Wax)
+        var drag = Math.Exp(-dt * 2.6);
+        foreach (var drop in lamp.Wax.Where(w => w.Spray))
         {
+            // Droplets fly out, slow in the thick liquid, sink a little as they cool, bounce off the glass, and melt away.
+            drop.SpeedX *= drag;
+            drop.SpeedY = drop.SpeedY * drag - dt * .12;
+            drop.X += drop.SpeedX * dt;
+            drop.Y += drop.SpeedY * dt;
+            if (Math.Abs(drop.X) > 1.15)
+            {
+                drop.X = Math.Sign(drop.X) * 1.15;
+                drop.SpeedX = -drop.SpeedX * .4;
+            }
+            if (drop.Y is < .02 or > .98)
+            {
+                drop.Y = Math.Clamp(drop.Y, .02, .98);
+                drop.SpeedY = -drop.SpeedY * .4;
+            }
+            drop.Life -= dt * .65;
+            drop.Size = Math.Max(0, drop.Life);
+        }
+        lamp.Wax.RemoveAll(w => w.Spray && w.Life <= 0);
+        foreach (var wax in lamp.Wax.Where(w => !w.Spray))
+        {
+            wax.Size += (1 - wax.Size) * Math.Min(1, dt * .7);
             if (wax.Y < .18) wax.Heat += dt * heat * 1.6;
             else if (wax.Y > .8) wax.Heat -= dt * (.9 + heat * .3);
             else wax.Heat -= dt * .08;
@@ -177,18 +247,33 @@ public sealed partial class VisualizerRenderer
         using (var layer = new SKPaint { ImageFilter = SKImageFilter.CreateColorFilter(WaxEdge, SKImageFilter.CreateBlur(blur, blur)) })
         {
             _canvas.SaveLayer(layer);
-            var wax = Shade(color, .62f + (float)lamp.Level * .2f);
-            _fill.Color = wax;
+            _fill.Color = Shade(color, .62f + (float)lamp.Level * .2f + (float)lamp.Flash * .1f);
             // A pool of wax always lies on the bottom; it swells with the music.
             _canvas.DrawOval(middle, glassBottom, Half(1) * 1.1f, glassTall * (.05f + (float)lamp.Level * .05f), _fill);
-            foreach (var blob in lamp.Wax)
+            foreach (var blob in lamp.Wax.Where(w => !w.Spray))
             {
                 var y = glassBottom - (float)blob.Y * glassTall;
-                var r = width * (float)(blob.Radius * (1 + lamp.Level * .45));
+                var r = width * (float)(blob.Radius * blob.Size * (1 + lamp.Level * .45));
                 var cx = middle + (float)blob.X * Half((y - glassTop) / glassTall) * .8f;
                 _canvas.DrawOval(cx, y, r * .9f, r * (1.05f + (float)Math.Abs(blob.Rise) * 1.5f), _fill);
             }
             _canvas.Restore();
+        }
+
+        // Burst droplets are too small to survive the melting blur, so they are drawn on their own, softly edged.
+        using (var soft = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, Math.Max(.6f, width * .006f)))
+        {
+            _fill.MaskFilter = soft;
+            foreach (var drop in lamp.Wax.Where(w => w.Spray))
+            {
+                var y = glassBottom - (float)drop.Y * glassTall;
+                var r = width * (float)(drop.Radius * (.35 + drop.Size * .65));
+                var cx = middle + (float)drop.X * Half(Math.Clamp((y - glassTop) / glassTall, 0, 1)) * .8f;
+                var speed = (float)Math.Min(1, Math.Sqrt(drop.SpeedX * drop.SpeedX + drop.SpeedY * drop.SpeedY));
+                _fill.Color = Shade(color, .66f + (float)lamp.Flash * .1f).WithAlpha((byte)(255 * Math.Min(1, drop.Life * 2.5)));
+                _canvas.DrawOval(cx, y, r * (1 + speed * .25f), r * (1 + speed * .25f), _fill);
+            }
+            _fill.MaskFilter = null;
         }
 
         // Glass shine.
